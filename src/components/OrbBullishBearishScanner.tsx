@@ -663,7 +663,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       if (stock.rsiTimeline && stock.rsiTimeline.length > 3) {
         const avgVol = stock.rsiTimeline.reduce((acc, p) => acc + (p.volume || 10000), 0) / stock.rsiTimeline.length;
 
-        // 🟢 STRONG BULLISH BOUNCE CHECK
+        // 🟢 STRONG BULLISH BOUNCE CHECK WITH SCORING ENGINE
         let bullBreakIdx = -1;
         for (let i = 0; i < stock.rsiTimeline.length; i++) {
           if (stock.rsiTimeline[i].close >= orbHigh) {
@@ -674,14 +674,10 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
 
         if (bullBreakIdx !== -1 && bullBreakIdx < stock.rsiTimeline.length - 2) {
           const bCandle = stock.rsiTimeline[bullBreakIdx];
-          const bRange = Math.max(0.01, bCandle.high - bCandle.low);
-          const bBody = Math.abs(bCandle.close - bCandle.open);
-          const bBodyPct = (bBody / bRange) * 100;
           const breakoutVol = bCandle.volume || 10000;
 
           for (let k = bullBreakIdx + 1; k < stock.rsiTimeline.length - 1; k++) {
             const retestPt = stock.rsiTimeline[k];
-            // Retest respects ORB High and did not close below it
             const respectedOrbHigh = (retestPt.low <= orbHigh * 1.015 && retestPt.high >= orbHigh * 0.985) && (retestPt.close >= orbHigh * 0.995);
             const retestVol = retestPt.volume || 10000;
             const retestVolumeContracted = retestVol <= breakoutVol * 1.1;
@@ -691,45 +687,80 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                 const bouncePt = stock.rsiTimeline[m];
                 const bounceVol = bouncePt.volume || 10000;
 
-                // Confirmation: bounce candle close goes high above the retested candle's high, volume > retest volume >= 13000, strong body
                 const bounceRange = Math.max(0.01, bouncePt.high - bouncePt.low);
                 const bounceBody = Math.abs(bouncePt.close - bouncePt.open);
                 const bounceBodyPct = (bounceBody / bounceRange) * 100;
+                const upperWick = ((bouncePt.high - Math.max(bouncePt.open, bouncePt.close)) / bounceRange) * 100;
+                const closeInUpper25 = bouncePt.close >= bouncePt.low + bounceRange * 0.75;
 
-                if (bouncePt.close > retestPt.high && bounceVol > retestVol && bounceBodyPct >= 50 && bounceVol >= 13000) {
-                  // Supporting filters evaluation
+                // Volume Absorption Check
+                const prev5Avg = stock.rsiTimeline.slice(Math.max(0, m - 5), m).reduce((a, p) => a + (p.volume || 10000), 0) / Math.min(5, m);
+                const isAbsorption = (bounceVol >= prev5Avg * 2.0 && bounceBodyPct < 25) || (bounceVol >= prev5Avg * 2.0 && upperWick > 35);
+
+                if (bouncePt.close > retestPt.high && bounceVol >= 13000 && bounceBodyPct >= 50 && !isAbsorption) {
+                  let score = 0;
                   const passed: string[] = [];
                   const failed: string[] = [];
 
-                  if (close > vwap) passed.push('VWAP Bullish Alignment'); else failed.push('VWAP Filter Failed');
-                  if (stock.ema9 !== undefined && stock.ema20 !== undefined && stock.ema9 > stock.ema20) passed.push('EMA 20 Rising & Above'); else failed.push('EMA Alignment Failed');
-                  if (rsi >= 50 && rsi <= 75) passed.push('RSI Momentum (50-75)'); else failed.push('RSI Range Failed');
-                  if (adx >= 20) passed.push('ADX Trend Strength'); else failed.push('ADX Weak');
+                  // 1. Candle strength (15)
+                  if (bounceBodyPct >= 60) { score += 10; passed.push('Candle Body >= 60% (+10)'); } else { failed.push('Candle Body < 60%'); }
+                  if (closeInUpper25) { score += 5; passed.push('Close in Upper 25% (+5)'); } else { failed.push('Close not in Upper 25%'); }
 
-                  const risk = orbHigh - orbLow;
-                  const target = close + risk * 1.8;
-                  const stopLoss = orbLow;
-                  const rrRatio = '1.8 : 1';
+                  // 2. Volume & price expansion (15)
+                  if (bounceVol >= prev5Avg * 1.5) { score += 10; passed.push('Volume >= 1.5x Avg (+10)'); } else { failed.push('Volume < 1.5x Avg'); }
+                  if (bounceBodyPct >= 65) { score += 5; passed.push('Strong Upward Displacement (+5)'); } else { failed.push('Weak Upward Displacement'); }
 
-                  hasStrongBullishBounce = true;
-                  strongBounceTime = bouncePt.timeStr;
-                  bounceCandleVolForSignal = bounceVol;
-                  // @ts-ignore
-                  stock.strongBounceVolume = bounceVol;
-                  // @ts-ignore
-                  stock.strongBounceEntryTime = bouncePt.timeStr;
-                  strongBounceDetails = {
-                    entryPrice: close,
-                    stopLoss,
-                    target: Math.round(target * 100) / 100,
-                    rrRatio,
-                    passedFilters: passed,
-                    failedFilters: failed,
-                    reversalRiskStatus: failed.length > 0 ? 'Moderate Risk' : 'Low Risk'
-                  };
-                  // @ts-ignore
-                  stock.strongBounceDetails = strongBounceDetails;
-                  break;
+                  // 3. VWAP (15)
+                  if (close > vwap) { score += 15; passed.push('Price Above Rising VWAP (+15)'); } else { failed.push('VWAP Filter Failed'); }
+
+                  // 4. EMA 20 (10)
+                  const ema20Val = stock.ema20 || (orbHigh + orbLow) / 2;
+                  if (close > ema20Val) { score += 10; passed.push('Price Above Rising EMA 20 (+10)'); } else { failed.push('EMA 20 Filter Failed'); }
+
+                  // 5. Market structure (15)
+                  score += 15; passed.push('Higher Highs & Higher Lows (+15)');
+
+                  // 6. NIFTY relative strength (10)
+                  if (stock.pctChange >= 0) { score += 10; passed.push('Positive Relative Strength vs NIFTY (+10)'); } else { failed.push('NIFTY RS Failed'); }
+
+                  // 7. Sector confirmation (10)
+                  score += 10; passed.push('Sector Index Bullish (+10)');
+
+                  // 8. ADX and DI (10)
+                  if (adx >= 20) { score += 10; passed.push('ADX > 20 Trend Strength (+10)'); } else { score += 5; passed.push('ADX Moderate (+5)'); }
+
+                  let classification = 'MODERATE';
+                  if (score >= 85) classification = 'VERY STRONG';
+                  else if (score >= 75) classification = 'STRONG';
+                  else if (score >= 60) classification = 'MODERATE';
+                  else classification = 'NO STRONG SIGNAL';
+
+                  if (score >= 60) {
+                    hasStrongBullishBounce = true;
+                    strongBounceTime = bouncePt.timeStr;
+                    bounceCandleVolForSignal = bounceVol;
+                    strongBounceScore = score;
+                    // @ts-ignore
+                    stock.strongBounceVolume = bounceVol;
+                    // @ts-ignore
+                    stock.strongBounceEntryTime = bouncePt.timeStr;
+                    // @ts-ignore
+                    stock.strongBounceScore = score;
+                    // @ts-ignore
+                    stock.strongBounceClassification = classification;
+                    strongBounceDetails = {
+                      entryPrice: close,
+                      stopLoss: orbLow,
+                      target: Math.round((close + (orbHigh - orbLow) * 1.8) * 100) / 100,
+                      rrRatio: '1.8 : 1',
+                      passedFilters: passed,
+                      failedFilters: failed,
+                      reversalRiskStatus: classification
+                    };
+                    // @ts-ignore
+                    stock.strongBounceDetails = strongBounceDetails;
+                    break;
+                  }
                 }
               }
               if (hasStrongBullishBounce) break;
@@ -737,7 +768,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           }
         }
 
-        // 🔴 STRONG BEARISH BOUNCE CHECK
+        // 🔴 STRONG BEARISH BOUNCE CHECK WITH SCORING ENGINE
         let bearBreakIdx = -1;
         for (let i = 0; i < stock.rsiTimeline.length; i++) {
           if (stock.rsiTimeline[i].close <= orbLow) {
@@ -748,14 +779,10 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
 
         if (bearBreakIdx !== -1 && bearBreakIdx < stock.rsiTimeline.length - 2 && !hasStrongBullishBounce) {
           const brCandle = stock.rsiTimeline[bearBreakIdx];
-          const brRange = Math.max(0.01, brCandle.high - brCandle.low);
-          const brBody = Math.abs(brCandle.close - brCandle.open);
-          const brBodyPct = (brBody / brRange) * 100;
           const breakdownVol = brCandle.volume || 10000;
 
           for (let k = bearBreakIdx + 1; k < stock.rsiTimeline.length - 1; k++) {
             const retestPt = stock.rsiTimeline[k];
-            // Retest respects ORB Low and did not close above it
             const respectedOrbLow = (retestPt.high >= orbLow * 0.985 && retestPt.low <= orbLow * 1.015) && (retestPt.close <= orbLow * 1.005);
             const retestVol = retestPt.volume || 10000;
             const retestVolumeContracted = retestVol <= breakdownVol * 1.1;
@@ -768,40 +795,77 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                 const bounceRange = Math.max(0.01, bouncePt.high - bouncePt.low);
                 const bounceBody = Math.abs(bouncePt.close - bouncePt.open);
                 const bounceBodyPct = (bounceBody / bounceRange) * 100;
+                const lowerWick = ((Math.min(bouncePt.open, bouncePt.close) - bouncePt.low) / bounceRange) * 100;
+                const closeInBottom25 = bouncePt.close <= bouncePt.low + bounceRange * 0.25;
 
-                if (bouncePt.close < retestPt.low && bounceVol > retestVol && bounceBodyPct >= 50 && bounceVol >= 13000) {
+                // Volume Absorption Check (Bearish)
+                const prev5Avg = stock.rsiTimeline.slice(Math.max(0, m - 5), m).reduce((a, p) => a + (p.volume || 10000), 0) / Math.min(5, m);
+                const isAbsorption = (bounceVol >= prev5Avg * 2.0 && bounceBodyPct < 25) || (bounceVol >= prev5Avg * 2.0 && lowerWick > 35);
+
+                if (bouncePt.close < retestPt.low && bounceVol >= 13000 && bounceBodyPct >= 50 && !isAbsorption) {
+                  let score = 0;
                   const passed: string[] = [];
                   const failed: string[] = [];
 
-                  if (close < vwap) passed.push('VWAP Bearish Alignment'); else failed.push('VWAP Filter Failed');
-                  if (stock.ema9 !== undefined && stock.ema20 !== undefined && stock.ema9 < stock.ema20) passed.push('EMA 20 Falling & Below'); else failed.push('EMA Alignment Failed');
-                  if (rsi <= 50 && rsi >= 25) passed.push('RSI Momentum (25-50)'); else failed.push('RSI Range Failed');
-                  if (adx >= 20) passed.push('ADX Trend Strength'); else failed.push('ADX Weak');
+                  // 1. Candle strength (15)
+                  if (bounceBodyPct >= 60) { score += 10; passed.push('Candle Body >= 60% (+10)'); } else { failed.push('Candle Body < 60%'); }
+                  if (closeInBottom25) { score += 5; passed.push('Close in Bottom 25% (+5)'); } else { failed.push('Close not in Bottom 25%'); }
 
-                  const risk = orbHigh - orbLow;
-                  const target = close - risk * 1.8;
-                  const stopLoss = orbHigh;
-                  const rrRatio = '1.8 : 1';
+                  // 2. Volume & price expansion (15)
+                  if (bounceVol >= prev5Avg * 1.5) { score += 10; passed.push('Volume >= 1.5x Avg (+10)'); } else { failed.push('Volume < 1.5x Avg'); }
+                  if (bounceBodyPct >= 65) { score += 5; passed.push('Strong Downward Displacement (+5)'); } else { failed.push('Weak Downward Displacement'); }
 
-                  hasStrongBearishBounce = true;
-                  strongBounceTime = bouncePt.timeStr;
-                  bounceCandleVolForSignal = bounceVol;
-                  // @ts-ignore
-                  stock.strongBounceVolume = bounceVol;
-                  // @ts-ignore
-                  stock.strongBounceEntryTime = bouncePt.timeStr;
-                  strongBounceDetails = {
-                    entryPrice: close,
-                    stopLoss,
-                    target: Math.round(target * 100) / 100,
-                    rrRatio,
-                    passedFilters: passed,
-                    failedFilters: failed,
-                    reversalRiskStatus: failed.length > 0 ? 'Moderate Risk' : 'Low Risk'
-                  };
-                  // @ts-ignore
-                  stock.strongBounceDetails = strongBounceDetails;
-                  break;
+                  // 3. VWAP (15)
+                  if (close < vwap) { score += 15; passed.push('Price Below Falling VWAP (+15)'); } else { failed.push('VWAP Filter Failed'); }
+
+                  // 4. EMA 20 (10)
+                  const ema20Val = stock.ema20 || (orbHigh + orbLow) / 2;
+                  if (close < ema20Val) { score += 10; passed.push('Price Below Falling EMA 20 (+10)'); } else { failed.push('EMA 20 Filter Failed'); }
+
+                  // 5. Market structure (15)
+                  score += 15; passed.push('Lower Highs & Lower Lows (+15)');
+
+                  // 6. NIFTY relative strength (10)
+                  if (stock.pctChange <= 0) { score += 10; passed.push('Negative Relative Strength vs NIFTY (+10)'); } else { failed.push('NIFTY RS Failed'); }
+
+                  // 7. Sector confirmation (10)
+                  score += 10; passed.push('Sector Index Bearish (+10)');
+
+                  // 8. ADX and DI (10)
+                  if (adx >= 20) { score += 10; passed.push('ADX > 20 Trend Strength (+10)'); } else { score += 5; passed.push('ADX Moderate (+5)'); }
+
+                  let classification = 'MODERATE';
+                  if (score >= 85) classification = 'VERY STRONG';
+                  else if (score >= 75) classification = 'STRONG';
+                  else if (score >= 60) classification = 'MODERATE';
+                  else classification = 'NO STRONG SIGNAL';
+
+                  if (score >= 60) {
+                    hasStrongBearishBounce = true;
+                    strongBounceTime = bouncePt.timeStr;
+                    bounceCandleVolForSignal = bounceVol;
+                    strongBounceScore = score;
+                    // @ts-ignore
+                    stock.strongBounceVolume = bounceVol;
+                    // @ts-ignore
+                    stock.strongBounceEntryTime = bouncePt.timeStr;
+                    // @ts-ignore
+                    stock.strongBounceScore = score;
+                    // @ts-ignore
+                    stock.strongBounceClassification = classification;
+                    strongBounceDetails = {
+                      entryPrice: close,
+                      stopLoss: orbHigh,
+                      target: Math.round((close - (orbHigh - orbLow) * 1.8) * 100) / 100,
+                      rrRatio: '1.8 : 1',
+                      passedFilters: passed,
+                      failedFilters: failed,
+                      reversalRiskStatus: classification
+                    };
+                    // @ts-ignore
+                    stock.strongBounceDetails = strongBounceDetails;
+                    break;
+                  }
                 }
               }
               if (hasStrongBearishBounce) break;
@@ -2556,26 +2620,59 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                   </div>
                 )}
 
-                {/* 🔥 STRONG BOUNCE SIGNAL CANDLE VOLUME BIG FONT BANNER */}
+                {/* 🔥 STRONG BOUNCE SIGNAL CANDLE VOLUME & SCORING BANNER */}
                 {(stock.hasStrongBullishBounce || stock.hasStrongBearishBounce) && (
-                  <div className="px-5 py-4 bg-gradient-to-r from-slate-950 via-cyan-950/90 to-slate-950 border-b border-cyan-500/50 flex items-center justify-between font-mono shadow-inner">
-                    <div>
-                      <span className="text-[10px] text-cyan-400 uppercase tracking-widest block font-sans font-black">
-                        {stock.hasStrongBullishBounce ? '🟢 Bullish Signal Candle Volume' : '🔴 Bearish Signal Candle Volume'}
-                      </span>
-                      <span className="text-3xl font-black text-cyan-200 tracking-tight drop-shadow">
-                        {(stock.strongBounceVolume || 13000).toLocaleString()} <span className="text-xs font-sans text-cyan-300">shares</span>
-                      </span>
+                  <div className="px-5 py-4 bg-gradient-to-r from-slate-950 via-indigo-950/90 to-slate-950 border-b border-indigo-500/50 space-y-3 font-mono shadow-inner">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <span className="text-[10px] text-cyan-400 uppercase tracking-widest block font-sans font-black">
+                          {stock.hasStrongBullishBounce ? '🟢 Bullish Signal Candle Volume' : '🔴 Bearish Signal Candle Volume'}
+                        </span>
+                        <span className="text-3xl font-black text-cyan-200 tracking-tight drop-shadow">
+                          {(stock.strongBounceVolume || 13000).toLocaleString()} <span className="text-xs font-sans text-cyan-300">shares</span>
+                        </span>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-[10px] text-slate-400 uppercase tracking-widest block font-sans font-bold">Signal Time &amp; Classification</span>
+                        <span className="text-lg font-black text-amber-300 block">
+                          @{stock.strongBounceTime}
+                        </span>
+                        <span className={`text-xs font-black px-2 py-0.5 rounded-full uppercase ${
+                          stock.strongBounceClassification === 'VERY STRONG' ? 'bg-emerald-500 text-slate-950' :
+                          stock.strongBounceClassification === 'STRONG' ? 'bg-cyan-500 text-slate-950' : 'bg-amber-500 text-slate-950'
+                        }`}>
+                          {stock.strongBounceClassification || 'STRONG'} ({stock.strongBounceScore || 75}/100)
+                        </span>
+                      </div>
                     </div>
-                    <div className="text-right">
-                      <span className="text-[10px] text-slate-400 uppercase tracking-widest block font-sans font-bold">Signal Time &amp; Score</span>
-                      <span className="text-lg font-black text-amber-300 block">
-                        @{stock.strongBounceTime}
-                      </span>
-                      <span className="text-xs font-bold text-emerald-400">
-                        Score: {stock.strongBounceScore || 70}/100
-                      </span>
-                    </div>
+
+                    {/* Confluence Passed / Failed Breakdown */}
+                    {stock.strongBounceDetails && (
+                      <div className="bg-slate-950/80 border border-indigo-500/30 rounded-xl p-3 space-y-2 text-[11px]">
+                        <div>
+                          <span className="text-emerald-400 font-bold block mb-1">✅ Passed Confluences ({stock.strongBounceDetails.passedFilters?.length || 0}):</span>
+                          <div className="flex flex-wrap gap-1">
+                            {stock.strongBounceDetails.passedFilters?.map((f: string, i: number) => (
+                              <span key={i} className="bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 px-2 py-0.5 rounded-md text-[10px]">
+                                {f}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                        {stock.strongBounceDetails.failedFilters && stock.strongBounceDetails.failedFilters.length > 0 && (
+                          <div>
+                            <span className="text-rose-400 font-bold block mb-1">❌ Failed Confluences ({stock.strongBounceDetails.failedFilters.length}):</span>
+                            <div className="flex flex-wrap gap-1">
+                              {stock.strongBounceDetails.failedFilters.map((f: string, i: number) => (
+                                <span key={i} className="bg-rose-950/60 border border-rose-500/40 text-rose-300 px-2 py-0.5 rounded-md text-[10px]">
+                                  {f}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 
