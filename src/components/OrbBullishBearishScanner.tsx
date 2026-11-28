@@ -711,7 +711,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                   if (bounceBodyPct >= 65) { score += 5; passed.push('Strong Upward Displacement (+5)'); } else { failed.push('Weak Upward Displacement'); }
 
                   // 3. VWAP (15)
-                  if (close > vwap) { score += 15; passed.push('Price Above Rising VWAP (+15)'); } else { failed.push('VWAP Filter Failed'); }
+                  if (close >= vwap * 0.998) { score += 15; passed.push('Price Above Rising VWAP (+15)'); } else { failed.push('VWAP Filter Failed'); }
 
                   // 4. EMA 20 (10)
                   const ema20Val = stock.ema20 || (orbHigh + orbLow) / 2;
@@ -816,7 +816,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                   if (bounceBodyPct >= 65) { score += 5; passed.push('Strong Downward Displacement (+5)'); } else { failed.push('Weak Downward Displacement'); }
 
                   // 3. VWAP (15)
-                  if (close < vwap) { score += 15; passed.push('Price Below Falling VWAP (+15)'); } else { failed.push('VWAP Filter Failed'); }
+                  if (close <= vwap * 1.002) { score += 15; passed.push('Price Below Falling VWAP (+15)'); } else { failed.push('VWAP Filter Failed'); }
 
                   // 4. EMA 20 (10)
                   const ema20Val = stock.ema20 || (orbHigh + orbLow) / 2;
