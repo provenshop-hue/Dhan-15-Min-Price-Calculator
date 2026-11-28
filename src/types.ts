@@ -100,13 +100,18 @@ export interface StockCalculated {
   priorityBbBreakTime?: string;
   hasOrbRocketBounce?: boolean;
   orbRocketBounceTime?: string;
-  isExtremeBullishOrbRocket?: boolean;
-  isExtremeBearishOrbRocket?: boolean;
   hasStrongBullishBounce?: boolean;
   hasStrongBearishBounce?: boolean;
-  strongBounceScore?: number;
-  strongBounceVolume?: number;
-  strongBounceTime?: string;
+  strongBounceEntryTime?: string;
+  strongBounceDetails?: {
+    entryPrice: number;
+    stopLoss: number;
+    target: number;
+    rrRatio: string;
+    passedFilters: string[];
+    failedFilters: string[];
+    reversalRiskStatus: string;
+  };
   hasMiddleBbBreak?: boolean;
   middleBbBreakTime?: string;
   extremeOrbRocketStatus?: 'EXTREME BULLISH' | 'EXTREME BEARISH' | 'NO TRADE';

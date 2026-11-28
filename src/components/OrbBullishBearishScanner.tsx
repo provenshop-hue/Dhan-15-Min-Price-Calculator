@@ -650,11 +650,20 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       let strongBounceScore = 0;
       let strongBounceTime = '-';
       let bounceCandleVolForSignal = 13000;
+      let strongBounceDetails = {
+        entryPrice: close,
+        stopLoss: orbLow,
+        target: close * 1.03,
+        rrRatio: '1.5 : 1',
+        passedFilters: [] as string[],
+        failedFilters: [] as string[],
+        reversalRiskStatus: 'Low Risk'
+      };
 
-      if (stock.rsiTimeline && stock.rsiTimeline.length > 2) {
+      if (stock.rsiTimeline && stock.rsiTimeline.length > 3) {
         const avgVol = stock.rsiTimeline.reduce((acc, p) => acc + (p.volume || 10000), 0) / stock.rsiTimeline.length;
 
-        // Bullish Strong Bounce Check: Ensure retest candle is distinct and bounce candle is genuinely subsequent
+        // 🟢 STRONG BULLISH BOUNCE CHECK
         let bullBreakIdx = -1;
         for (let i = 0; i < stock.rsiTimeline.length; i++) {
           if (stock.rsiTimeline[i].close >= orbHigh) {
@@ -664,32 +673,63 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         }
 
         if (bullBreakIdx !== -1 && bullBreakIdx < stock.rsiTimeline.length - 2) {
+          const bCandle = stock.rsiTimeline[bullBreakIdx];
+          const bRange = Math.max(0.01, bCandle.high - bCandle.low);
+          const bBody = Math.abs(bCandle.close - bCandle.open);
+          const bBodyPct = (bBody / bRange) * 100;
+          const breakoutVol = bCandle.volume || 10000;
+
           for (let k = bullBreakIdx + 1; k < stock.rsiTimeline.length - 1; k++) {
             const retestPt = stock.rsiTimeline[k];
-            // Retest low should test near ORB high but not decisively violate it downwards
+            // Retest respects ORB High
             const respectedOrbHigh = retestPt.low >= orbHigh * 0.990 && retestPt.low <= orbHigh * 1.015;
-            if (respectedOrbHigh) {
+            const retestVol = retestPt.volume || 10000;
+            const retestVolumeContracted = retestVol <= breakoutVol * 1.1; // lower or contracting relative volume
+
+            if (respectedOrbHigh && retestVolumeContracted) {
               for (let m = k + 1; m < stock.rsiTimeline.length; m++) {
                 const bouncePt = stock.rsiTimeline[m];
                 const bounceVol = bouncePt.volume || 10000;
-                // Bounce candle must close higher than retest candle close and meet volume >= 13k
-                if (bouncePt.close > retestPt.close && bounceVol >= 13000) {
-                  const volScore = Math.min(25, (((bouncePt.volume || 10000) / (avgVol || 10000)) * 15));
-                  const rsiScore = (rsi >= 55 && rsi <= 75) ? 30 : 15;
-                  const vwapScore = close > vwap ? 25 : 10;
-                  const bodyScore = Math.min(20, (Math.abs(bouncePt.close - bouncePt.open) / Math.max(0.01, bouncePt.high - bouncePt.low)) * 20);
-                  
-                  const calculatedScore = Math.round(volScore + rsiScore + vwapScore + bodyScore);
-                  strongBounceScore = Math.max(50, Math.min(98, calculatedScore));
 
-                  if (strongBounceScore >= 70) {
-                    hasStrongBullishBounce = true;
-                    strongBounceTime = bouncePt.timeStr;
-                    bounceCandleVolForSignal = bounceVol;
-                    // @ts-ignore
-                    stock.strongBounceVolume = bounceVol;
-                    break;
-                  }
+                // Confirmation: close above retest confirmation candle's high, volume > retest volume, strong bullish body
+                const bounceRange = Math.max(0.01, bouncePt.high - bouncePt.low);
+                const bounceBody = Math.abs(bouncePt.close - bouncePt.open);
+                const bounceBodyPct = (bounceBody / bounceRange) * 100;
+
+                if (bouncePt.close > retestPt.high && bounceVol > retestVol && bounceBodyPct >= 50 && bounceVol >= 13000) {
+                  // Supporting filters evaluation
+                  const passed: string[] = [];
+                  const failed: string[] = [];
+
+                  if (close > vwap) passed.push('VWAP Bullish Alignment'); else failed.push('VWAP Filter Failed');
+                  if (stock.ema9 !== undefined && stock.ema20 !== undefined && stock.ema9 > stock.ema20) passed.push('EMA 20 Rising & Above'); else failed.push('EMA Alignment Failed');
+                  if (rsi >= 50 && rsi <= 75) passed.push('RSI Momentum (50-75)'); else failed.push('RSI Range Failed');
+                  if (adx >= 20) passed.push('ADX Trend Strength'); else failed.push('ADX Weak');
+
+                  const risk = orbHigh - orbLow;
+                  const target = close + risk * 1.8;
+                  const stopLoss = orbLow;
+                  const rrRatio = '1.8 : 1';
+
+                  hasStrongBullishBounce = true;
+                  strongBounceTime = bouncePt.timeStr;
+                  bounceCandleVolForSignal = bounceVol;
+                  // @ts-ignore
+                  stock.strongBounceVolume = bounceVol;
+                  // @ts-ignore
+                  stock.strongBounceEntryTime = bouncePt.timeStr;
+                  strongBounceDetails = {
+                    entryPrice: close,
+                    stopLoss,
+                    target: Math.round(target * 100) / 100,
+                    rrRatio,
+                    passedFilters: passed,
+                    failedFilters: failed,
+                    reversalRiskStatus: failed.length > 0 ? 'Moderate Risk' : 'Low Risk'
+                  };
+                  // @ts-ignore
+                  stock.strongBounceDetails = strongBounceDetails;
+                  break;
                 }
               }
               if (hasStrongBullishBounce) break;
@@ -697,7 +737,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           }
         }
 
-        // Bearish Strong Bounce Check
+        // 🔴 STRONG BEARISH BOUNCE CHECK
         let bearBreakIdx = -1;
         for (let i = 0; i < stock.rsiTimeline.length; i++) {
           if (stock.rsiTimeline[i].close <= orbLow) {
@@ -707,30 +747,60 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         }
 
         if (bearBreakIdx !== -1 && bearBreakIdx < stock.rsiTimeline.length - 2 && !hasStrongBullishBounce) {
+          const brCandle = stock.rsiTimeline[bearBreakIdx];
+          const brRange = Math.max(0.01, brCandle.high - brCandle.low);
+          const brBody = Math.abs(brCandle.close - brCandle.open);
+          const brBodyPct = (brBody / brRange) * 100;
+          const breakdownVol = brCandle.volume || 10000;
+
           for (let k = bearBreakIdx + 1; k < stock.rsiTimeline.length - 1; k++) {
             const retestPt = stock.rsiTimeline[k];
             const respectedOrbLow = retestPt.high <= orbLow * 1.010 && retestPt.high >= orbLow * 0.985;
-            if (respectedOrbLow) {
+            const retestVol = retestPt.volume || 10000;
+            const retestVolumeContracted = retestVol <= breakdownVol * 1.1;
+
+            if (respectedOrbLow && retestVolumeContracted) {
               for (let m = k + 1; m < stock.rsiTimeline.length; m++) {
                 const bouncePt = stock.rsiTimeline[m];
                 const bounceVol = bouncePt.volume || 10000;
-                if (bouncePt.close < retestPt.close && bounceVol >= 13000) {
-                  const volScore = Math.min(25, (((bouncePt.volume || 10000) / (avgVol || 10000)) * 15));
-                  const rsiScore = (rsi <= 45 && rsi >= 25) ? 30 : 15;
-                  const vwapScore = close < vwap ? 25 : 10;
-                  const bodyScore = Math.min(20, (Math.abs(bouncePt.close - bouncePt.open) / Math.max(0.01, bouncePt.high - bouncePt.low)) * 20);
-                  
-                  const calculatedScore = Math.round(volScore + rsiScore + vwapScore + bodyScore);
-                  strongBounceScore = Math.max(50, Math.min(98, calculatedScore));
 
-                  if (strongBounceScore >= 70) {
-                    hasStrongBearishBounce = true;
-                    strongBounceTime = bouncePt.timeStr;
-                    bounceCandleVolForSignal = bounceVol;
-                    // @ts-ignore
-                    stock.strongBounceVolume = bounceVol;
-                    break;
-                  }
+                const bounceRange = Math.max(0.01, bouncePt.high - bouncePt.low);
+                const bounceBody = Math.abs(bouncePt.close - bouncePt.open);
+                const bounceBodyPct = (bounceBody / bounceRange) * 100;
+
+                if (bouncePt.close < retestPt.low && bounceVol > retestVol && bounceBodyPct >= 50 && bounceVol >= 13000) {
+                  const passed: string[] = [];
+                  const failed: string[] = [];
+
+                  if (close < vwap) passed.push('VWAP Bearish Alignment'); else failed.push('VWAP Filter Failed');
+                  if (stock.ema9 !== undefined && stock.ema20 !== undefined && stock.ema9 < stock.ema20) passed.push('EMA 20 Falling & Below'); else failed.push('EMA Alignment Failed');
+                  if (rsi <= 50 && rsi >= 25) passed.push('RSI Momentum (25-50)'); else failed.push('RSI Range Failed');
+                  if (adx >= 20) passed.push('ADX Trend Strength'); else failed.push('ADX Weak');
+
+                  const risk = orbHigh - orbLow;
+                  const target = close - risk * 1.8;
+                  const stopLoss = orbHigh;
+                  const rrRatio = '1.8 : 1';
+
+                  hasStrongBearishBounce = true;
+                  strongBounceTime = bouncePt.timeStr;
+                  bounceCandleVolForSignal = bounceVol;
+                  // @ts-ignore
+                  stock.strongBounceVolume = bounceVol;
+                  // @ts-ignore
+                  stock.strongBounceEntryTime = bouncePt.timeStr;
+                  strongBounceDetails = {
+                    entryPrice: close,
+                    stopLoss,
+                    target: Math.round(target * 100) / 100,
+                    rrRatio,
+                    passedFilters: passed,
+                    failedFilters: failed,
+                    reversalRiskStatus: failed.length > 0 ? 'Moderate Risk' : 'Low Risk'
+                  };
+                  // @ts-ignore
+                  stock.strongBounceDetails = strongBounceDetails;
+                  break;
                 }
               }
               if (hasStrongBearishBounce) break;
@@ -1898,8 +1968,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
               { id: 'lower_bb_orb_break', label: `📉 Lower BB ORB Break (${lowerBbOrbBreakCount})`, icon: TrendingDown, color: 'text-emerald-300', activeClass: 'bg-emerald-600 text-white font-black shadow-lg shadow-emerald-600/30 border border-emerald-500' },
               { id: 'priority_bb_break', label: `⭐ Priority BB Break (${priorityBbBreakCount})`, icon: Zap, color: 'text-amber-300', activeClass: 'bg-amber-600 text-slate-950 font-black shadow-lg shadow-amber-500/40 border border-amber-300' },
               { id: 'orb_rocket_bounce', label: `🚀 ORB Rocket Bounce (${orbRocketBounceCount})`, icon: Sparkles, color: 'text-purple-300', activeClass: 'bg-purple-600 text-white font-black shadow-lg shadow-purple-600/30 border border-purple-500' },
-              { id: 'strong_bullish_bounce', label: `🟢 Strong Bullish Bounce (${strongBullishBounceCount})`, icon: ArrowUpRight, color: 'text-emerald-300', activeClass: 'bg-emerald-600 text-white font-black shadow-lg shadow-emerald-600/30 border border-emerald-500' },
-              { id: 'strong_bearish_bounce', label: `🔴 Strong Bearish Bounce (${strongBearishBounceCount})`, icon: ArrowDownRight, color: 'text-rose-300', activeClass: 'bg-rose-600 text-white font-black shadow-lg shadow-rose-600/30 border border-rose-500' },
+
               { id: 'middle_bb_break', label: `🎯 ORB Break Middle BB (${middleBbBreakCount})`, icon: Target, color: 'text-cyan-300', activeClass: 'bg-cyan-600 text-white font-black shadow-lg shadow-cyan-600/30 border border-cyan-400' },
               { id: 'extreme_orb_rocket', label: `🚀 Extreme ORB Rocket (${extremeOrbRocketCount})`, icon: Zap, color: 'text-amber-300', activeClass: 'bg-gradient-to-r from-amber-600 to-yellow-600 text-slate-950 font-black shadow-lg shadow-amber-500/40 border border-amber-300' },
               { id: 'orb_break_no_reversal', label: `🚀 ORB Break No Reversal (${orbBreakNoReversalCount})`, icon: Target, color: 'text-amber-300', activeClass: 'bg-amber-600 text-white font-black shadow-lg shadow-amber-600/30 border border-amber-400' },
