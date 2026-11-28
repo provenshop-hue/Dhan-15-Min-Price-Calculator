@@ -681,17 +681,17 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
 
           for (let k = bullBreakIdx + 1; k < stock.rsiTimeline.length - 1; k++) {
             const retestPt = stock.rsiTimeline[k];
-            // Retest respects ORB High
-            const respectedOrbHigh = retestPt.low >= orbHigh * 0.990 && retestPt.low <= orbHigh * 1.015;
+            // Retest respects ORB High and did not close below it
+            const respectedOrbHigh = (retestPt.low <= orbHigh * 1.015 && retestPt.high >= orbHigh * 0.985) && (retestPt.close >= orbHigh * 0.995);
             const retestVol = retestPt.volume || 10000;
-            const retestVolumeContracted = retestVol <= breakoutVol * 1.1; // lower or contracting relative volume
+            const retestVolumeContracted = retestVol <= breakoutVol * 1.1;
 
             if (respectedOrbHigh && retestVolumeContracted) {
               for (let m = k + 1; m < stock.rsiTimeline.length; m++) {
                 const bouncePt = stock.rsiTimeline[m];
                 const bounceVol = bouncePt.volume || 10000;
 
-                // Confirmation: close above retest confirmation candle's high, volume > retest volume, strong bullish body
+                // Confirmation: bounce candle close goes high above the retested candle's high, volume > retest volume >= 13000, strong body
                 const bounceRange = Math.max(0.01, bouncePt.high - bouncePt.low);
                 const bounceBody = Math.abs(bouncePt.close - bouncePt.open);
                 const bounceBodyPct = (bounceBody / bounceRange) * 100;
@@ -755,7 +755,8 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
 
           for (let k = bearBreakIdx + 1; k < stock.rsiTimeline.length - 1; k++) {
             const retestPt = stock.rsiTimeline[k];
-            const respectedOrbLow = retestPt.high <= orbLow * 1.010 && retestPt.high >= orbLow * 0.985;
+            // Retest respects ORB Low and did not close above it
+            const respectedOrbLow = (retestPt.high >= orbLow * 0.985 && retestPt.low <= orbLow * 1.015) && (retestPt.close <= orbLow * 1.005);
             const retestVol = retestPt.volume || 10000;
             const retestVolumeContracted = retestVol <= breakdownVol * 1.1;
 
