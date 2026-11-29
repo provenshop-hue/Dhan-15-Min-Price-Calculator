@@ -16,8 +16,8 @@ interface HeaderProps {
   onFetchAll: () => void;
   onDateChange: (newDate: string) => void;
   onLock?: () => void;
-  activeDashboardTab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner';
-  onChangeDashboardTab: (tab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner') => void;
+  activeDashboardTab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change';
+  onChangeDashboardTab: (tab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change') => void;
   // Auto-Fetch Props
   isAutoFetchEnabled?: boolean;
   onToggleAutoFetch?: () => void;
@@ -372,6 +372,15 @@ export const Header: React.FC<HeaderProps> = ({
               }`}
             >
               <span>⏱️ Timing</span>
+            </button>
+
+            <button
+              onClick={() => onChangeDashboardTab('super_trend_color_change')}
+              className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                activeDashboardTab === 'super_trend_color_change' ? 'bg-amber-600 text-white shadow-xs' : 'text-slate-700 hover:bg-amber-50'
+              }`}
+            >
+              <span>🎨 Super Trend Flip</span>
             </button>
           </div>
 
