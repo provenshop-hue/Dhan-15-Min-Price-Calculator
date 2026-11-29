@@ -1027,21 +1027,21 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         bbLowerPrice = Math.round(lowerBand * 100) / 100;
         bbMiddlePrice = Math.round(middleBand * 100) / 100;
 
-        // 1. ORB Lower Line Touch (candle.low <= orbLow * 1.001 && candle.high >= orbLow * 0.999)
-        const touchesOrbLow = firstCandle.low <= orbLow * 1.001 && firstCandle.high >= orbLow * 0.999;
-        orbTouchYesNo = touchesOrbLow ? 'YES' : 'NO';
+        // STEP 2: Check ORB Lower Line Touch (orbLower = orbLow)
+        const orbLower = orbLow;
+        const touchesOrbLower = firstCandle.low <= orbLower * 1.001 && firstCandle.high >= orbLower * 0.999;
+        orbTouchYesNo = touchesOrbLower ? 'YES' : 'NO';
 
-        // 2. Bollinger Band Position Calculation
+        // STEP 3: Check Bollinger Band Position at ORB Lower Line (bbLower <= orbLower AND orbLower < bbMiddle)
+        const isBbPositionValid = lowerBand <= orbLower && orbLower < middleBand;
+        bbPositionStr = isBbPositionValid ? 'LOWER HALF' : 'UPPER HALF';
+
         const bandWidth = upperBand - lowerBand;
-        const bbPos = bandWidth > 0 ? (orbLow - lowerBand) / bandWidth : 0.5;
-        const bbPosClamped = Math.max(0, Math.min(1, bbPos));
-        bbPositionPct = `${(bbPosClamped * 100).toFixed(1)}%`;
+        const bbPos = bandWidth > 0 ? (orbLower - lowerBand) / bandWidth : 0.5;
+        bbPositionPct = `${(Math.max(0, Math.min(1, bbPos)) * 100).toFixed(1)}%`;
 
-        const isLowerHalf = bbPosClamped <= 0.50 && orbLow >= lowerBand;
-        bbPositionStr = isLowerHalf ? 'LOWER HALF' : 'UPPER HALF';
-
-        // 3. Mandatory Signal Conditions (PASS / FAIL)
-        const passesConfluence = touchesOrbLow && isLowerHalf;
+        // STEP 4: Final Signal PASS when both conditions are satisfied
+        const passesConfluence = touchesOrbLower && isBbPositionValid;
         finalConfluence = passesConfluence ? 'PASS' : 'FAIL';
 
         let breakoutIdx = -1;
