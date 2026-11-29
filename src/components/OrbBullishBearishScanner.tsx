@@ -1006,7 +1006,12 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
 
       if (stock.rsiTimeline && stock.rsiTimeline.length > 0 && isBullishQualified) {
         const firstCandle = stock.rsiTimeline[0];
-        const openedOutsideLowerOrb = firstCandle.low < orbLow || firstCandle.open < orbLow;
+        const middleBand = stock.ema20 !== undefined && stock.ema20 !== null ? stock.ema20 : (high + low + (close * 2)) / 4;
+        const stdDev = Math.abs(high - low) / 3.5 || (close * 0.015);
+        const lowerBand = middleBand - (2 * stdDev);
+
+        const isBullishOpening = firstCandle.close >= firstCandle.open * 0.998;
+        const openingWickTouchesLowerBb = firstCandle.low <= lowerBand * 1.025 && firstCandle.low >= lowerBand * 0.950;
 
         let breakoutIdx = -1;
         for (let i = 0; i < stock.rsiTimeline.length; i++) {
@@ -1017,17 +1022,9 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           }
         }
 
-        if (breakoutIdx !== -1 && openedOutsideLowerOrb) {
-          const middleBand = stock.ema20 !== undefined && stock.ema20 !== null ? stock.ema20 : (high + low + (close * 2)) / 4;
-          const stdDev = Math.abs(high - low) / 3.5 || (close * 0.015);
-          const lowerBand = middleBand - (2 * stdDev);
-          const breakoutPt = stock.rsiTimeline[breakoutIdx];
-          const isAtLowerBb = breakoutPt.low <= lowerBand * 1.025 || breakoutPt.close <= middleBand;
-
-          if (isAtLowerBb) {
-            hasLowerBbOrbBreak = true;
-            lowerBbOrbBreakTime = breakoutPt.timeStr;
-          }
+        if (breakoutIdx !== -1 && isBullishOpening && openingWickTouchesLowerBb) {
+          hasLowerBbOrbBreak = true;
+          lowerBbOrbBreakTime = stock.rsiTimeline[breakoutIdx].timeStr;
         }
       }
 
