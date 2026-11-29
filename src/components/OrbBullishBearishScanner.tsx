@@ -1019,7 +1019,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         const openingRange = Math.max(0.01, firstCandle.high - firstCandle.low);
         const openingBody = Math.abs(firstCandle.close - firstCandle.open);
         const openingBodyPct = (openingBody / openingRange) * 100;
-        const openingBodyInRange = openingBodyPct >= 10 && openingBodyPct <= 65;
+        const openingBodyInRange = openingBodyPct >= 1 && openingBodyPct <= 68;
 
         const openingConditionMet = openingTouchesOrbLow && openingBounces && orbLowInLowerHalf && openingBodyInRange;
 
