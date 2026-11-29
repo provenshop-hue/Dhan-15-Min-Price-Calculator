@@ -1002,9 +1002,11 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       }
 
       let hasLowerBbOrbBreak = false;
+      let hasSuperOrbSetupForming = false;
       let lowerBbOrbBreakTime = '-';
+      let superOrbSetupTime = '-';
 
-      if (stock.rsiTimeline && stock.rsiTimeline.length > 0 && isBullishQualified) {
+      if (stock.rsiTimeline && stock.rsiTimeline.length > 0) {
         const firstCandle = stock.rsiTimeline[0];
         const middleBand = stock.ema20 !== undefined && stock.ema20 !== null ? stock.ema20 : (high + low + (close * 2)) / 4;
         const stdDev = Math.abs(high - low) / 3.5 || (close * 0.015);
@@ -1013,6 +1015,8 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         const isBullishOpening = firstCandle.close >= firstCandle.open * 0.998;
         const openingWickTouchesLowerBb = firstCandle.low <= lowerBand * 1.025 && firstCandle.low >= lowerBand * 0.950;
         const orbLowInLowerHalf = orbLow <= middleBand;
+
+        const openingConditionMet = isBullishOpening && openingWickTouchesLowerBb && orbLowInLowerHalf;
 
         let breakoutIdx = -1;
         for (let i = 0; i < stock.rsiTimeline.length; i++) {
@@ -1023,9 +1027,14 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           }
         }
 
-        if (breakoutIdx !== -1 && isBullishOpening && openingWickTouchesLowerBb && orbLowInLowerHalf) {
-          hasLowerBbOrbBreak = true;
-          lowerBbOrbBreakTime = stock.rsiTimeline[breakoutIdx].timeStr;
+        if (openingConditionMet) {
+          superOrbSetupTime = firstCandle.timeStr;
+          if (breakoutIdx === -1 || !isBullishQualified) {
+            hasSuperOrbSetupForming = true;
+          } else {
+            hasLowerBbOrbBreak = true;
+            lowerBbOrbBreakTime = stock.rsiTimeline[breakoutIdx].timeStr;
+          }
         }
       }
 
@@ -1740,6 +1749,8 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         orbBreakNoReversalTime: capTimeAtCurrentClock(orbBreakNoReversalTime),
         hasLowerBbOrbBreak,
         lowerBbOrbBreakTime: capTimeAtCurrentClock(lowerBbOrbBreakTime),
+        hasSuperOrbSetupForming,
+        superOrbSetupTime: capTimeAtCurrentClock(superOrbSetupTime),
         hasPriorityBbBreak,
         priorityBbBreakTime: capTimeAtCurrentClock(priorityBbBreakTime),
         isExtremeBullishOrbRocket,
@@ -1808,7 +1819,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       if (activeTab === 'bounce_after_down' && !s.hasBounceAfterDown) return false;
       if (activeTab === 'bounce_lower_bb' && !s.hasBounceLowerBb) return false;
       if (activeTab === 'orb_break_no_reversal' && !s.hasOrbBreakNoReversal) return false;
-      if (activeTab === 'lower_bb_orb_break' && !s.hasLowerBbOrbBreak) return false;
+      if (activeTab === 'lower_bb_orb_break' && !s.hasLowerBbOrbBreak && !s.hasSuperOrbSetupForming) return false;
       if (activeTab === 'strong_bullish_bounce' && !s.hasStrongBullishBounce) return false;
       if (activeTab === 'strong_bearish_bounce' && !s.hasStrongBearishBounce) return false;
       if (activeTab === 'middle_bb_break' && !s.hasMiddleBbBreak) return false;
@@ -2699,6 +2710,19 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                     </span>
                     <strong className="text-emerald-300 bg-emerald-500/20 border border-emerald-400 px-2 py-0.5 rounded-lg">
                       RSI {stock.rsi} • VWAP &amp; EMA9 OK
+                    </strong>
+                  </div>
+                )}
+
+                {/* ⚡ SIGNAL BEFORE ORB BREAK BANNER */}
+                {stock.hasSuperOrbSetupForming && (
+                  <div className="px-4 py-2.5 bg-gradient-to-r from-slate-950 via-amber-950/90 to-slate-950 border-b border-amber-500/60 text-xs font-mono text-amber-200 flex items-center justify-between shadow">
+                    <span className="font-black flex items-center gap-1.5 uppercase tracking-wide text-amber-300">
+                      <Zap className="w-4 h-4 text-amber-400 animate-pulse" />
+                      <span>Signal Before ORB Break</span>
+                    </span>
+                    <strong className="text-amber-200 bg-amber-500/20 border border-amber-400 px-2 py-0.5 rounded-lg">
+                      @{stock.superOrbSetupTime}
                     </strong>
                   </div>
                 )}
