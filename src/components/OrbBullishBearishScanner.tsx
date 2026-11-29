@@ -1006,27 +1006,43 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       let lowerBbOrbBreakTime = '-';
       let superOrbSetupTime = '-';
 
+      let orbTouchYesNo = 'NO';
+      let bbPositionStr = 'UPPER HALF';
+      let bbPositionPct = '0.0%';
+      let finalConfluence = 'FAIL';
+      let bbLowerPrice = 0;
+      let bbMiddlePrice = 0;
+
       if (stock.rsiTimeline && stock.rsiTimeline.length > 0) {
         const firstCandle = stock.rsiTimeline[0];
-        const middleBand = stock.ema20 !== undefined && stock.ema20 !== null ? stock.ema20 : (high + low + (close * 2)) / 4;
-        const stdDev = Math.abs(high - low) / 3.5 || (close * 0.015);
+        const closes = stock.rsiTimeline.map(p => p.close);
+        const period = Math.min(20, closes.length);
+        const slice = closes.slice(0, Math.max(0, closes.length - period));
+        const middleBand = stock.ema20 !== undefined && stock.ema20 !== null ? stock.ema20 : (slice.reduce((a, b) => a + b, 0) / (period || 1));
+        const variance = slice.reduce((a, b) => a + Math.pow(b - middleBand, 2), 0) / (period || 1);
+        const stdDev = Math.sqrt(variance) || (firstCandle.close * 0.015);
+        const upperBand = middleBand + (2 * stdDev);
         const lowerBand = middleBand - (2 * stdDev);
 
-        const openingTouchesOrbLow = firstCandle.low <= orbLow * 1.012 && firstCandle.low >= orbLow * 0.985;
-        const openingBounces = firstCandle.close > firstCandle.low;
+        bbLowerPrice = Math.round(lowerBand * 100) / 100;
+        bbMiddlePrice = Math.round(middleBand * 100) / 100;
 
-        const centerEma = stock.ema20 !== undefined && stock.ema20 !== null ? stock.ema20 : middleBand;
-        const orbLowInLowerHalf = orbLow <= centerEma;
+        // 1. ORB Lower Line Touch (candle.low <= orbLow * 1.001 && candle.high >= orbLow * 0.999)
+        const touchesOrbLow = firstCandle.low <= orbLow * 1.001 && firstCandle.high >= orbLow * 0.999;
+        orbTouchYesNo = touchesOrbLow ? 'YES' : 'NO';
 
-        const openingRange = Math.max(0.01, firstCandle.high - firstCandle.low);
-        const openingBody = Math.abs(firstCandle.close - firstCandle.open);
-        const openingBodyPct = (openingBody / openingRange) * 100;
-        const openingBodyInRange = openingBodyPct >= 2 && openingBodyPct <= 68;
+        // 2. Bollinger Band Position Calculation
+        const bandWidth = upperBand - lowerBand;
+        const bbPos = bandWidth > 0 ? (orbLow - lowerBand) / bandWidth : 0.5;
+        const bbPosClamped = Math.max(0, Math.min(1, bbPos));
+        bbPositionPct = `${(bbPosClamped * 100).toFixed(1)}%`;
 
-        const firstCandleRsi = firstCandle.rsi !== undefined && firstCandle.rsi !== null ? firstCandle.rsi : rsi;
-        const rsiAbove50 = firstCandleRsi >= 50;
+        const isLowerHalf = bbPosClamped <= 0.50 && orbLow >= lowerBand;
+        bbPositionStr = isLowerHalf ? 'LOWER HALF' : 'UPPER HALF';
 
-        const openingConditionMet = openingTouchesOrbLow && openingBounces && orbLowInLowerHalf && openingBodyInRange && rsiAbove50;
+        // 3. Mandatory Signal Conditions (PASS / FAIL)
+        const passesConfluence = touchesOrbLow && isLowerHalf;
+        finalConfluence = passesConfluence ? 'PASS' : 'FAIL';
 
         let breakoutIdx = -1;
         for (let i = 0; i < stock.rsiTimeline.length; i++) {
@@ -1037,7 +1053,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           }
         }
 
-        if (openingConditionMet) {
+        if (passesConfluence) {
           superOrbSetupTime = firstCandle.timeStr;
           if (breakoutIdx === -1 || !isBullishQualified) {
             hasSuperOrbSetupForming = true;
@@ -1761,6 +1777,16 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         lowerBbOrbBreakTime: capTimeAtCurrentClock(lowerBbOrbBreakTime),
         hasSuperOrbSetupForming,
         superOrbSetupTime: capTimeAtCurrentClock(superOrbSetupTime),
+        // @ts-ignore
+        superOrbMetrics: {
+          orbTouchYesNo,
+          bbPositionStr,
+          bbPositionPct,
+          orbLowPrice: Math.round(orbLow * 100) / 100,
+          bbLowerPrice,
+          bbMiddlePrice,
+          finalConfluence
+        },
         hasPriorityBbBreak,
         priorityBbBreakTime: capTimeAtCurrentClock(priorityBbBreakTime),
         isExtremeBullishOrbRocket,
@@ -2724,16 +2750,47 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                   </div>
                 )}
 
-                {/* ⚡ SIGNAL BEFORE ORB BREAK BANNER */}
-                {stock.hasSuperOrbSetupForming && (
-                  <div className="px-4 py-2.5 bg-gradient-to-r from-slate-950 via-amber-950/90 to-slate-950 border-b border-amber-500/60 text-xs font-mono text-amber-200 flex items-center justify-between shadow">
-                    <span className="font-black flex items-center gap-1.5 uppercase tracking-wide text-amber-300">
-                      <Zap className="w-4 h-4 text-amber-400 animate-pulse" />
-                      <span>Signal Before ORB Break</span>
-                    </span>
-                    <strong className="text-amber-200 bg-amber-500/20 border border-amber-400 px-2 py-0.5 rounded-lg">
-                      @{stock.superOrbSetupTime}
-                    </strong>
+                {/* 🚀 SUPER ORB BREAK CONFLUENCE DISPLAY */}
+                {(stock.hasSuperOrbSetupForming || stock.hasLowerBbOrbBreak) && stock.superOrbMetrics && (
+                  <div className="p-4 bg-slate-950 border-b border-amber-500/40 space-y-2.5 font-mono text-xs">
+                    <div className="flex items-center justify-between pb-2 border-b border-slate-800">
+                      <span className="font-black text-amber-300 flex items-center gap-1.5 uppercase">
+                        <Zap className="w-4 h-4 text-amber-400 animate-pulse" />
+                        <span>{stock.hasSuperOrbSetupForming ? 'Signal Before ORB Break' : 'Super ORB Break Confirmed'}</span>
+                      </span>
+                      <span className={`px-2.5 py-0.5 rounded-full font-black text-[11px] ${
+                        stock.superOrbMetrics.finalConfluence === 'PASS' ? 'bg-emerald-500 text-slate-950' : 'bg-rose-500 text-slate-950'
+                      }`}>
+                        FINAL CONFLUENCE: {stock.superOrbMetrics.finalConfluence}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-[11px]">
+                      <div className="bg-slate-900/90 p-2 rounded-xl border border-slate-800 flex justify-between">
+                        <span className="text-slate-400">ORB Lower Touch:</span>
+                        <strong className={stock.superOrbMetrics.orbTouchYesNo === 'YES' ? 'text-emerald-400 font-black' : 'text-rose-400 font-black'}>
+                          {stock.superOrbMetrics.orbTouchYesNo}
+                        </strong>
+                      </div>
+                      <div className="bg-slate-900/90 p-2 rounded-xl border border-slate-800 flex justify-between">
+                        <span className="text-slate-400">BB Position:</span>
+                        <strong className={stock.superOrbMetrics.bbPositionStr === 'LOWER HALF' ? 'text-cyan-300 font-black' : 'text-amber-300 font-black'}>
+                          {stock.superOrbMetrics.bbPositionStr} ({stock.superOrbMetrics.bbPositionPct})
+                        </strong>
+                      </div>
+                      <div className="bg-slate-900/90 p-2 rounded-xl border border-slate-800 flex justify-between">
+                        <span className="text-slate-400">ORB Lower Price:</span>
+                        <strong className="text-white font-mono">₹{stock.superOrbMetrics.orbLowPrice}</strong>
+                      </div>
+                      <div className="bg-slate-900/90 p-2 rounded-xl border border-slate-800 flex justify-between">
+                        <span className="text-slate-400">Lower BB Price:</span>
+                        <strong className="text-amber-300 font-mono">₹{stock.superOrbMetrics.bbLowerPrice}</strong>
+                      </div>
+                      <div className="bg-slate-900/90 p-2 rounded-xl border border-slate-800 flex justify-between col-span-2">
+                        <span className="text-slate-400">Middle BB Price:</span>
+                        <strong className="text-cyan-300 font-mono">₹{stock.superOrbMetrics.bbMiddlePrice}</strong>
+                      </div>
+                    </div>
                   </div>
                 )}
 
