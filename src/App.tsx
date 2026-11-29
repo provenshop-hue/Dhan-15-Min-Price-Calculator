@@ -22,10 +22,8 @@ import { ParabolicRallyDashboard } from './components/ParabolicRallyDashboard';
 import { UserTradeTracker } from './components/UserTradeTracker';
 import { SectorStrengthDashboard } from './components/SectorStrengthDashboard';
 import { OpenHighLowScanner } from './components/OpenHighLowScanner';
-import { HundredPercentBullishScanner } from './components/HundredPercentBullishScanner';
 import { HundredPercentBearishScanner } from './components/HundredPercentBearishScanner';
 import { OrbBullishBearishScanner } from './components/OrbBullishBearishScanner';
-import { FiiDiiPredictorHub } from './components/FiiDiiPredictorHub';
 import { DhanTimingQualityScanner } from './components/DhanTimingQualityScanner';
 import { BullishRallyPopup } from './components/BullishRallyPopup';
 import { DhanMarketfeedModal } from './components/DhanMarketfeedModal';
@@ -33,7 +31,6 @@ import { CprScannerModule } from './components/CprScannerModule';
 import { Nifty50ParabolicTracker } from './components/Nifty50ParabolicTracker';
 import { EmaDynamicEngineDashboard } from './components/EmaDynamicEngineDashboard';
 import { FollowedStocksDashboard } from './components/FollowedStocksDashboard';
-import { LabsAnalyzer } from './components/LabsAnalyzer';
 import { getDhanSecurityId, isIndexSymbol } from './data/dhanSecurityMap';
 import { INITIAL_STOCKS, StockItem } from './data/stocks';
 import { StockCalculated, DhanApiCredentials, TrendFilterType, FadedStockRecord, StockTradeJourney, IdealOptionTrade } from './types';
@@ -216,7 +213,7 @@ export default function App() {
 
 
   // Active Dashboard View Tab
-  const [activeDashboardTab, setActiveDashboardTab] = useState<'cpr_scanner' | 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'user_tracker' | 'sector_strength' | 'open_high_low' | 'hundred_bullish' | 'hundred_bearish' | 'orb_breakout' | 'timing_quality' | 'fii_dii_predictor' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'bb_mean_reversal'>('gann');
+  const [activeDashboardTab, setActiveDashboardTab] = useState<'cpr_scanner' | 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'bb_mean_reversal'>('gann');
 
   // Followed Stocks State & 2-min Polling with Alarms
   const [followedSymbols, setFollowedSymbols] = useState<string[]>(() => {
@@ -1481,17 +1478,7 @@ export default function App() {
             activeTimingFilter={activeTimingFilter}
             onClearTimingFilter={() => setActiveTimingFilter({ active: false, date: '', timeSlot: '', qualifyingSymbols: [] })}
           />
-        ) : activeDashboardTab === 'user_tracker' ? (
-          /* Dedicated User Trade & Option Tracker with 5-Min Dhan Refresh */
-          <UserTradeTracker
-            stocks={stocks}
-            credentials={credentials}
-            onFetchSingleStock={handleFetchSingleDhan}
-            onFetchAllStocks={handleFetchAllDhan}
-            onOpenSettings={() => setIsDhanGateOpen(true)}
-            onSelectStockDetail={(s) => setSelectedDetailStock(s)}
-            onOpenPositionSizer={(s) => handleOpenPositionSizer(s)}
-          />
+
         ) : activeDashboardTab === 'sector_strength' ? (
           /* Dedicated Sector Strength & Real-Time Stock Confluence Hub */
           <SectorStrengthDashboard
@@ -1513,16 +1500,6 @@ export default function App() {
             onSelectStockDetail={(s) => setSelectedDetailStock(s)}
             onOpenPositionSizer={(s) => handleOpenPositionSizer(s)}
           />
-        ) : activeDashboardTab === 'hundred_bullish' ? (
-          /* Dedicated 100% Bullish Setup Scanner */
-          <HundredPercentBullishScanner
-            stocks={stocks}
-            niftyStock={niftyStock}
-            tradeJourneys={tradeJourneys}
-            onSelectStockDetail={(s) => setSelectedDetailStock(s)}
-            onOpenPositionSizer={(s) => handleOpenPositionSizer(s)}
-            onOpenRsiAnalyst={(s) => setRsiAnalystStock(s)}
-          />
         ) : activeDashboardTab === 'hundred_bearish' ? (
           /* Dedicated 100% Bearish Retest & Breakdown Scanner */
           <HundredPercentBearishScanner
@@ -1533,7 +1510,6 @@ export default function App() {
             onOpenPositionSizer={(s) => handleOpenPositionSizer(s)}
             onOpenRsiAnalyst={(s) => setRsiAnalystStock(s)}
           />
-
         ) : activeDashboardTab === 'nifty_parabolic' ? (
           /* Dedicated Exclusive Nifty 50 Parabolic Pro Module */
           <Nifty50ParabolicTracker
@@ -1591,18 +1567,6 @@ export default function App() {
             onFetchSingleStock={(s) => handleFetchSingleDhan(s)}
             onRefreshAll={handleFetchAllDhan}
             isLoading={isBulkLoading}
-          />
-
-
-        ) : activeDashboardTab === 'labs' ? (
-          /* Dedicated AI Labs Intraday Deep Decoder Module */
-          <LabsAnalyzer
-            stocks={stocks}
-          />
-        ) : activeDashboardTab === 'fii_dii_predictor' ? (
-          /* Dedicated FII-DII NIFTY Direction Predictor PRO */
-          <FiiDiiPredictorHub
-            stocks={stocks}
           />
         ) : (
           /* Dedicated AI BTST & STBT Gap Prediction Hub */
