@@ -88,7 +88,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
   activeTimingFilter,
   onClearTimingFilter
 }) => {
-  const [activeTab, setActiveTab] = useState<'bullish' | 'bearish' | 'super_break_bull' | 'super_break_bear' | 'failed_retest' | 'orb_low_bounce' | 'bounce_candle_strength' | 'orb_zero_reversal' | 'bounce_great' | 'lightning_scalp' | 'no_retest' | 'break_and_continue' | 'orb_with_volume' | 'lowest_volume_concept' | 'bounce_and_one_direction' | 'failed_stocks' | 'bounce_after_dip' | 'bounce_after_down' | 'bounce_lower_bb' | 'orb_break_no_reversal' | 'orb_super' | 'priority_bb_break' | 'orb_rocket_bounce' | 'strong_bullish_bounce' | 'strong_bearish_bounce' | 'middle_bb_break' | 'extreme_orb_rocket' | 'recent_discovery'>('recent_discovery');
+  const [activeTab, setActiveTab] = useState<'bullish' | 'bearish' | 'super_break_bull' | 'super_break_bear' | 'failed_retest' | 'orb_low_bounce' | 'bounce_candle_strength' | 'orb_zero_reversal' | 'bounce_great' | 'lightning_scalp' | 'no_retest' | 'break_and_continue' | 'orb_with_volume' | 'lowest_volume_concept' | 'bounce_and_one_direction' | 'failed_stocks' | 'bounce_after_dip' | 'bounce_after_down' | 'bounce_lower_bb' | 'orb_break_no_reversal' | 'lower_bb_orb_break' | 'priority_bb_break' | 'orb_rocket_bounce' | 'strong_bullish_bounce' | 'strong_bearish_bounce' | 'middle_bb_break' | 'extreme_orb_rocket' | 'recent_discovery'>('recent_discovery');
   const [searchTerm, setSearchTerm] = useState('');
   const [sortBy, setSortBy] = useState<'BREAK_PCT' | 'LOWER_BREAK_PCT' | 'JUST_HIT' | 'HEIGHT_PCT' | 'SYMBOL'>('BREAK_PCT');
   const [shallITakeThisStock, setShallITakeThisStock] = useState<StockCalculated | null>(null);
@@ -1001,47 +1001,18 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         }
       }
 
-      let hasOrbSuper = false;
-      let hasOrbSuperForming = false;
-      let orbSuperBreakTime = '-';
-      let superOrbSetupTime = '-';
+      let hasLowerBbOrbBreak = false;
+      let lowerBbOrbBreakTime = '-';
 
-      let orbTouchYesNo = 'NO';
-      let bbPositionStr = 'UPPER HALF';
-      let bbPositionPct = '0.0%';
-      let finalConfluence = 'FAIL';
-      let bbLowerPrice = 0;
-      let bbMiddlePrice = 0;
-
-      if (stock.rsiTimeline && stock.rsiTimeline.length > 0) {
+      if (stock.rsiTimeline && stock.rsiTimeline.length > 0 && isBullishQualified) {
         const firstCandle = stock.rsiTimeline[0];
-        const closes = stock.rsiTimeline.map(p => p.close);
-        const period = Math.min(20, closes.length);
-        const slice = closes.slice(0, Math.max(0, closes.length - period));
-        const middleBand = stock.ema20 !== undefined && stock.ema20 !== null ? stock.ema20 : (slice.reduce((a, b) => a + b, 0) / (period || 1));
-        const variance = slice.reduce((a, b) => a + Math.pow(b - middleBand, 2), 0) / (period || 1);
-        const stdDev = Math.sqrt(variance) || (firstCandle.close * 0.015);
-        const upperBand = middleBand + (2 * stdDev);
+        const middleBand = stock.ema20 !== undefined && stock.ema20 !== null ? stock.ema20 : (high + low + (close * 2)) / 4;
+        const stdDev = Math.abs(high - low) / 3.5 || (close * 0.015);
         const lowerBand = middleBand - (2 * stdDev);
 
-        bbLowerPrice = Math.round(lowerBand * 100) / 100;
-        bbMiddlePrice = Math.round(middleBand * 100) / 100;
-
-        // Condition 1: First Opening candle lower wick touches the lower orb line (bounce not required)
-        const orbLower = orbLow;
-        const touchesLowerOrb = firstCandle.low <= orbLower * 1.002 && firstCandle.high >= orbLower * 0.995;
-        orbTouchYesNo = touchesLowerOrb ? 'YES' : 'NO';
-
-        // Condition 2: The lower orb line must be located in the lower bollinger band level below the middle line of bollinger band
-        const isBbPositionValid = lowerBand <= orbLower && orbLower < middleBand;
-        bbPositionStr = isBbPositionValid ? 'LOWER HALF' : 'UPPER HALF';
-
-        const bandWidth = upperBand - lowerBand;
-        const bbPos = bandWidth > 0 ? (orbLower - lowerBand) / bandWidth : 0.5;
-        bbPositionPct = `${(Math.max(0, Math.min(1, bbPos)) * 100).toFixed(1)}%`;
-
-        const passesConfluence = touchesLowerOrb && isBbPositionValid;
-        finalConfluence = passesConfluence ? 'PASS' : 'FAIL';
+        const isBullishOpening = firstCandle.close >= firstCandle.open * 0.998;
+        const openingWickTouchesLowerBb = firstCandle.low <= lowerBand * 1.025 && firstCandle.low >= lowerBand * 0.950;
+        const orbLowInLowerHalf = orbLow <= middleBand;
 
         let breakoutIdx = -1;
         for (let i = 0; i < stock.rsiTimeline.length; i++) {
@@ -1052,14 +1023,9 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           }
         }
 
-        if (passesConfluence) {
-          superOrbSetupTime = firstCandle.timeStr;
-          if (breakoutIdx === -1) {
-            hasOrbSuperForming = true;
-          } else {
-            hasOrbSuper = true;
-            orbSuperBreakTime = stock.rsiTimeline[breakoutIdx].timeStr;
-          }
+        if (breakoutIdx !== -1 && isBullishOpening && openingWickTouchesLowerBb && orbLowInLowerHalf) {
+          hasLowerBbOrbBreak = true;
+          lowerBbOrbBreakTime = stock.rsiTimeline[breakoutIdx].timeStr;
         }
       }
 
@@ -1772,20 +1738,8 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         bounceLowerBbTime: capTimeAtCurrentClock(bounceLowerBbTime),
         hasOrbBreakNoReversal,
         orbBreakNoReversalTime: capTimeAtCurrentClock(orbBreakNoReversalTime),
-        hasOrbSuper,
-        orbSuperBreakTime: capTimeAtCurrentClock(orbSuperBreakTime),
-        hasOrbSuperForming,
-        superOrbSetupTime: capTimeAtCurrentClock(superOrbSetupTime),
-        // @ts-ignore
-        superOrbMetrics: {
-          orbTouchYesNo,
-          bbPositionStr,
-          bbPositionPct,
-          orbLowPrice: Math.round(orbLow * 100) / 100,
-          bbLowerPrice,
-          bbMiddlePrice,
-          finalConfluence
-        },
+        hasLowerBbOrbBreak,
+        lowerBbOrbBreakTime: capTimeAtCurrentClock(lowerBbOrbBreakTime),
         hasPriorityBbBreak,
         priorityBbBreakTime: capTimeAtCurrentClock(priorityBbBreakTime),
         isExtremeBullishOrbRocket,
@@ -1854,7 +1808,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       if (activeTab === 'bounce_after_down' && !s.hasBounceAfterDown) return false;
       if (activeTab === 'bounce_lower_bb' && !s.hasBounceLowerBb) return false;
       if (activeTab === 'orb_break_no_reversal' && !s.hasOrbBreakNoReversal) return false;
-      if (activeTab === 'orb_super' && !s.hasOrbSuper && !s.hasOrbSuperForming) return false;
+      if (activeTab === 'lower_bb_orb_break' && !s.hasLowerBbOrbBreak) return false;
       if (activeTab === 'strong_bullish_bounce' && !s.hasStrongBullishBounce) return false;
       if (activeTab === 'strong_bearish_bounce' && !s.hasStrongBearishBounce) return false;
       if (activeTab === 'middle_bb_break' && !s.hasMiddleBbBreak) return false;
@@ -1888,7 +1842,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         return timeB - timeA; // Latest time first
       }
 
-      const isBear = activeTab === 'bearish' || activeTab === 'super_break_bear' || activeTab === 'strong_bearish_bounce' || (activeTab === 'retested_bounced' && !a.isBullishQualified) || (activeTab === 'failed_retest' && !a.isBullishQualified) || (activeTab === 'immediate_bounce' && !a.isBullishQualified) || (activeTab === 'orb_low_bounce' && !a.isBullishQualified) || (activeTab === 'bounce_candle_strength' && !a.isBullishQualified) || (activeTab === 'orb_zero_reversal' && !a.isBullishQualified) || (activeTab === 'bounce_great' && !a.isBullishQualified) || (activeTab === 'lightning_scalp' && !a.isBullishQualified) || (activeTab === 'no_retest' && !a.isBullishQualified) || (activeTab === 'bounce_and_one_direction' && !a.isBullishQualified) || (activeTab === 'failed_stocks' && !a.isBullishQualified) || (activeTab === 'bounce_after_dip' && !a.isBullishQualified) || (activeTab === 'bounce_after_down' && !a.isBullishQualified) || (activeTab === 'bounce_lower_bb' && !a.isBullishQualified) || (activeTab === 'orb_break_no_reversal' && !a.isBullishQualified) || (activeTab === 'priority_bb_break' && !a.isBullishQualified) || (activeTab === 'orb_rocket_bounce' && !a.isBullishQualified) || (activeTab === 'extreme_orb_rocket' && a?.extremeOrbRocketStatus === 'EXTREME BEARISH') || (activeTab === 'recent_discovery' && !a.isBullishQualified);
+      const isBear = activeTab === 'bearish' || activeTab === 'super_break_bear' || activeTab === 'strong_bearish_bounce' || (activeTab === 'retested_bounced' && !a.isBullishQualified) || (activeTab === 'failed_retest' && !a.isBullishQualified) || (activeTab === 'immediate_bounce' && !a.isBullishQualified) || (activeTab === 'orb_low_bounce' && !a.isBullishQualified) || (activeTab === 'bounce_candle_strength' && !a.isBullishQualified) || (activeTab === 'orb_zero_reversal' && !a.isBullishQualified) || (activeTab === 'bounce_great' && !a.isBullishQualified) || (activeTab === 'lightning_scalp' && !a.isBullishQualified) || (activeTab === 'no_retest' && !a.isBullishQualified) || (activeTab === 'bounce_and_one_direction' && !a.isBullishQualified) || (activeTab === 'failed_stocks' && !a.isBullishQualified) || (activeTab === 'bounce_after_dip' && !a.isBullishQualified) || (activeTab === 'bounce_after_down' && !a.isBullishQualified) || (activeTab === 'bounce_lower_bb' && !a.isBullishQualified) || (activeTab === 'orb_break_no_reversal' && !a.isBullishQualified) || (activeTab === 'lower_bb_orb_break' && !a.isBullishQualified) || (activeTab === 'priority_bb_break' && !a.isBullishQualified) || (activeTab === 'orb_rocket_bounce' && !a.isBullishQualified) || (activeTab === 'extreme_orb_rocket' && a?.extremeOrbRocketStatus === 'EXTREME BEARISH') || (activeTab === 'recent_discovery' && !a.isBullishQualified);
       const valA = isBear ? a.breakPctBelow : a.breakPctAbove;
       const valB = isBear ? b.breakPctBelow : b.breakPctAbove;
 
@@ -1940,7 +1894,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
   const bounceAfterDownCount = processedOrbStocks.filter(s => s.hasBounceAfterDown).length;
   const bounceLowerBbCount = processedOrbStocks.filter(s => s.hasBounceLowerBb).length;
   const orbBreakNoReversalCount = processedOrbStocks.filter(s => s.hasOrbBreakNoReversal).length;
-  const orbSuperCount = processedOrbStocks.filter(s => s.hasOrbSuper || s.hasOrbSuperForming).length;
+  const lowerBbOrbBreakCount = processedOrbStocks.filter(s => s.hasLowerBbOrbBreak).length;
   const priorityBbBreakCount = processedOrbStocks.filter(s => s.hasPriorityBbBreak).length;
   const orbRocketBounceCount = processedOrbStocks.filter(s => s.hasOrbRocketBounce).length;
   const strongBullishBounceCount = processedOrbStocks.filter(s => s.hasStrongBullishBounce).length;
@@ -2069,9 +2023,6 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           <div className="flex flex-col space-y-1.5 max-h-[720px] overflow-y-auto pr-1">
             {[
               { id: 'recent_discovery', label: `✨ Recent Discovery (${recentDiscoveryCount})`, icon: Sparkles, color: 'text-amber-300', activeClass: 'bg-amber-500 text-slate-950 font-black shadow-lg shadow-amber-500/40 border border-amber-300' },
-              { id: 'orb_super', label: `🚀 ORB SUPER (${orbSuperCount})`, icon: Zap, color: 'text-amber-300', activeClass: 'bg-amber-600 text-slate-950 font-black shadow-lg shadow-amber-500/40 border border-amber-300' },
-              { id: 'strong_bullish_bounce', label: `🟢 Strong Bullish Bounce (${strongBullishBounceCount})`, icon: TrendingUp, color: 'text-emerald-300', activeClass: 'bg-emerald-600 text-white font-black shadow-lg shadow-emerald-600/30 border border-emerald-500' },
-              { id: 'strong_bearish_bounce', label: `🔴 Strong Bearish Bounce (${strongBearishBounceCount})`, icon: TrendingDown, color: 'text-rose-300', activeClass: 'bg-rose-600 text-white font-black shadow-lg shadow-rose-600/30 border border-rose-500' },
               { id: 'bullish', label: `🟢 Bullish (${bullishCount})`, icon: ArrowUpRight, color: 'text-emerald-300', activeClass: 'bg-emerald-600 text-white font-black shadow-lg shadow-emerald-600/30 border border-emerald-500' },
               { id: 'bearish', label: `🔴 Bearish (${bearishCount})`, icon: ArrowDownRight, color: 'text-rose-300', activeClass: 'bg-rose-600 text-white font-black shadow-lg shadow-rose-600/30 border border-rose-500' },
               { id: 'super_break_bull', label: `🚀 Super Break (50%+) (${superBreakBullCount})`, icon: Zap, color: 'text-amber-300', activeClass: 'bg-amber-600 text-white font-black shadow-lg shadow-amber-600/30 border border-amber-500' },
@@ -2080,9 +2031,12 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
               { id: 'bounce_after_dip', label: `📉 Bounce after Dip (${bounceAfterDipCount})`, icon: TrendingDown, color: 'text-emerald-300', activeClass: 'bg-emerald-600 text-white font-black shadow-lg shadow-emerald-600/30 border border-emerald-500' },
               { id: 'bounce_after_down', label: `📉 Bounce after Down (${bounceAfterDownCount})`, icon: TrendingDown, color: 'text-rose-300', activeClass: 'bg-rose-600 text-white font-black shadow-lg shadow-rose-600/30 border border-rose-500' },
               { id: 'bounce_lower_bb', label: `📉 Lower BB Level (${bounceLowerBbCount})`, icon: ShieldCheck, color: 'text-cyan-300', activeClass: 'bg-cyan-600 text-white font-black shadow-lg shadow-cyan-600/30 border border-cyan-400' },
+              { id: 'lower_bb_orb_break', label: `🚀 Super ORB Break (${lowerBbOrbBreakCount})`, icon: Zap, color: 'text-amber-300', activeClass: 'bg-amber-600 text-slate-950 font-black shadow-lg shadow-amber-500/40 border border-amber-300' },
               { id: 'priority_bb_break', label: `⭐ Priority BB Break (${priorityBbBreakCount})`, icon: Zap, color: 'text-amber-300', activeClass: 'bg-amber-600 text-slate-950 font-black shadow-lg shadow-amber-500/40 border border-amber-300' },
               { id: 'orb_rocket_bounce', label: `🚀 ORB Rocket Bounce (${orbRocketBounceCount})`, icon: Sparkles, color: 'text-purple-300', activeClass: 'bg-purple-600 text-white font-black shadow-lg shadow-purple-600/30 border border-purple-500' },
 
+              { id: 'strong_bullish_bounce', label: `🟢 Strong Bullish Bounce (${strongBullishBounceCount})`, icon: TrendingUp, color: 'text-emerald-300', activeClass: 'bg-emerald-600 text-white font-black shadow-lg shadow-emerald-600/30 border border-emerald-500' },
+              { id: 'strong_bearish_bounce', label: `🔴 Strong Bearish Bounce (${strongBearishBounceCount})`, icon: TrendingDown, color: 'text-rose-300', activeClass: 'bg-rose-600 text-white font-black shadow-lg shadow-rose-600/30 border border-rose-500' },
               { id: 'middle_bb_break', label: `🎯 ORB Break Middle BB (${middleBbBreakCount})`, icon: Target, color: 'text-cyan-300', activeClass: 'bg-cyan-600 text-white font-black shadow-lg shadow-cyan-600/30 border border-cyan-400' },
               { id: 'extreme_orb_rocket', label: `🚀 Extreme ORB Rocket (${extremeOrbRocketCount})`, icon: Zap, color: 'text-amber-300', activeClass: 'bg-gradient-to-r from-amber-600 to-yellow-600 text-slate-950 font-black shadow-lg shadow-amber-500/40 border border-amber-300' },
               { id: 'orb_break_no_reversal', label: `🚀 ORB Break No Reversal (${orbBreakNoReversalCount})`, icon: Target, color: 'text-amber-300', activeClass: 'bg-amber-600 text-white font-black shadow-lg shadow-amber-600/30 border border-amber-400' },
@@ -2746,50 +2700,6 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                     <strong className="text-emerald-300 bg-emerald-500/20 border border-emerald-400 px-2 py-0.5 rounded-lg">
                       RSI {stock.rsi} • VWAP &amp; EMA9 OK
                     </strong>
-                  </div>
-                )}
-
-                {/* 🚀 ORB SUPER CONFLUENCE DISPLAY */}
-                {(stock.hasOrbSuperForming || stock.hasOrbSuper) && stock.superOrbMetrics && (
-                  <div className="p-4 bg-slate-950 border-b border-amber-500/40 space-y-2.5 font-mono text-xs">
-                    <div className="flex items-center justify-between pb-2 border-b border-slate-800">
-                      <span className="font-black text-amber-300 flex items-center gap-1.5 uppercase">
-                        <Zap className="w-4 h-4 text-amber-400 animate-pulse" />
-                        <span>{stock.hasOrbSuperForming ? 'ORB Super Signal Formed' : 'ORB Super Break Confirmed'}</span>
-                      </span>
-                      <span className={`px-2.5 py-0.5 rounded-full font-black text-[11px] ${
-                        stock.superOrbMetrics.finalConfluence === 'PASS' ? 'bg-emerald-500 text-slate-950' : 'bg-rose-500 text-slate-950'
-                      }`}>
-                        FINAL CONFLUENCE: {stock.superOrbMetrics.finalConfluence}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2 text-[11px]">
-                      <div className="bg-slate-900/90 p-2 rounded-xl border border-slate-800 flex justify-between">
-                        <span className="text-slate-400">ORB Lower Touch:</span>
-                        <strong className={stock.superOrbMetrics.orbTouchYesNo === 'YES' ? 'text-emerald-400 font-black' : 'text-rose-400 font-black'}>
-                          {stock.superOrbMetrics.orbTouchYesNo}
-                        </strong>
-                      </div>
-                      <div className="bg-slate-900/90 p-2 rounded-xl border border-slate-800 flex justify-between">
-                        <span className="text-slate-400">BB Position:</span>
-                        <strong className={stock.superOrbMetrics.bbPositionStr === 'LOWER HALF' ? 'text-cyan-300 font-black' : 'text-amber-300 font-black'}>
-                          {stock.superOrbMetrics.bbPositionStr} ({stock.superOrbMetrics.bbPositionPct})
-                        </strong>
-                      </div>
-                      <div className="bg-slate-900/90 p-2 rounded-xl border border-slate-800 flex justify-between">
-                        <span className="text-slate-400">ORB Lower Price:</span>
-                        <strong className="text-white font-mono">₹{stock.superOrbMetrics.orbLowPrice}</strong>
-                      </div>
-                      <div className="bg-slate-900/90 p-2 rounded-xl border border-slate-800 flex justify-between">
-                        <span className="text-slate-400">Lower BB Price:</span>
-                        <strong className="text-amber-300 font-mono">₹{stock.superOrbMetrics.bbLowerPrice}</strong>
-                      </div>
-                      <div className="bg-slate-900/90 p-2 rounded-xl border border-slate-800 flex justify-between col-span-2">
-                        <span className="text-slate-400">Middle BB Price:</span>
-                        <strong className="text-cyan-300 font-mono">₹{stock.superOrbMetrics.bbMiddlePrice}</strong>
-                      </div>
-                    </div>
                   </div>
                 )}
 
