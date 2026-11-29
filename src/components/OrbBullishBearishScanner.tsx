@@ -1012,6 +1012,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
 
         const isBullishOpening = firstCandle.close >= firstCandle.open * 0.998;
         const openingWickTouchesLowerBb = firstCandle.low <= lowerBand * 1.025 && firstCandle.low >= lowerBand * 0.950;
+        const orbLowInLowerHalf = orbLow <= middleBand;
 
         let breakoutIdx = -1;
         for (let i = 0; i < stock.rsiTimeline.length; i++) {
@@ -1022,7 +1023,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           }
         }
 
-        if (breakoutIdx !== -1 && isBullishOpening && openingWickTouchesLowerBb) {
+        if (breakoutIdx !== -1 && isBullishOpening && openingWickTouchesLowerBb && orbLowInLowerHalf) {
           hasLowerBbOrbBreak = true;
           lowerBbOrbBreakTime = stock.rsiTimeline[breakoutIdx].timeStr;
         }
