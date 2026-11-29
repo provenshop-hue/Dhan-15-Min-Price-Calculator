@@ -1008,25 +1008,25 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
 
       if (stock.rsiTimeline && stock.rsiTimeline.length > 0) {
         const firstCandle = stock.rsiTimeline[0];
-        const closes = stock.rsiTimeline.map(p => p.close);
-        const period = Math.min(20, closes.length);
-        const slice = closes.slice(0, Math.max(0, closes.length - period));
-        const sma = slice.length > 0 ? slice.reduce((a, b) => a + b, 0) / period : (high + low + (close * 2)) / 4;
-        const middleBand = stock.ema20 !== undefined && stock.ema20 !== null ? stock.ema20 : sma;
-        const variance = slice.length > 0 ? slice.reduce((a, b) => a + Math.pow(b - middleBand, 2), 0) / period : (close * 0.0001);
-        const stdDev = Math.sqrt(variance) || (close * 0.015);
+        const middleBand = stock.ema20 !== undefined && stock.ema20 !== null ? stock.ema20 : (high + low + (close * 2)) / 4;
+        const stdDev = Math.abs(high - low) / 3.5 || (close * 0.015);
         const lowerBand = middleBand - (2 * stdDev);
 
         const openingTouchesOrbLow = firstCandle.low <= orbLow * 1.012 && firstCandle.low >= orbLow * 0.985;
-        // Strictly in the lower half of the Bollinger Band (between lowerBand and middleBand)
-        const orbLowInLowerHalf = orbLow >= lowerBand && orbLow <= middleBand;
+        const openingBounces = firstCandle.close > firstCandle.low;
+
+        const centerEma = stock.ema20 !== undefined && stock.ema20 !== null ? stock.ema20 : middleBand;
+        const orbLowInLowerHalf = orbLow <= centerEma;
 
         const openingRange = Math.max(0.01, firstCandle.high - firstCandle.low);
         const openingBody = Math.abs(firstCandle.close - firstCandle.open);
         const openingBodyPct = (openingBody / openingRange) * 100;
-        const openingBodyInRange = openingBodyPct >= 1 && openingBodyPct <= 68;
+        const openingBodyInRange = openingBodyPct >= 2 && openingBodyPct <= 68;
 
-        const openingConditionMet = openingTouchesOrbLow && orbLowInLowerHalf && openingBodyInRange;
+        const firstCandleRsi = firstCandle.rsi !== undefined && firstCandle.rsi !== null ? firstCandle.rsi : rsi;
+        const rsiAbove50 = firstCandleRsi >= 50;
+
+        const openingConditionMet = openingTouchesOrbLow && openingBounces && orbLowInLowerHalf && openingBodyInRange && rsiAbove50;
 
         let breakoutIdx = -1;
         for (let i = 0; i < stock.rsiTimeline.length; i++) {
