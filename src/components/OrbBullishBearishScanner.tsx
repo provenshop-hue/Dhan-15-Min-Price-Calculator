@@ -1012,6 +1012,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       let finalConfluence = 'FAIL';
       let bbLowerPrice = 0;
       let bbMiddlePrice = 0;
+      let bodyPctVal = 0;
 
       if (stock.rsiTimeline && stock.rsiTimeline.length > 0) {
         const firstCandle = stock.rsiTimeline[0];
@@ -1027,12 +1028,12 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         bbLowerPrice = Math.round(lowerBand * 100) / 100;
         bbMiddlePrice = Math.round(middleBand * 100) / 100;
 
-        // STEP 2: Check ORB Lower Line Touch (orbLower = orbLow)
+        // STEP 2: Check ORB Lower Line Touch & Bounce by first opening candle lower wick
         const orbLower = orbLow;
-        const touchesOrbLower = firstCandle.low <= orbLower * 1.001 && firstCandle.high >= orbLower * 0.999;
-        orbTouchYesNo = touchesOrbLower ? 'YES' : 'NO';
+        const touchesLowerOrb = firstCandle.low <= orbLower * 1.002 && firstCandle.close > firstCandle.low;
+        orbTouchYesNo = touchesLowerOrb ? 'YES' : 'NO';
 
-        // STEP 3: Check Bollinger Band Position at ORB Lower Line (bbLower <= orbLower AND orbLower < bbMiddle)
+        // STEP 3: Check Bollinger Band Position at ORB Lower Line (bbLower <= orbLower AND orbLower < middleBand)
         const isBbPositionValid = lowerBand <= orbLower && orbLower < middleBand;
         bbPositionStr = isBbPositionValid ? 'LOWER HALF' : 'UPPER HALF';
 
@@ -1040,8 +1041,15 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         const bbPos = bandWidth > 0 ? (orbLower - lowerBand) / bandWidth : 0.5;
         bbPositionPct = `${(Math.max(0, Math.min(1, bbPos)) * 100).toFixed(1)}%`;
 
-        // STEP 4: Final Signal PASS when both conditions are satisfied
-        const passesConfluence = touchesOrbLower && isBbPositionValid;
+        // STEP 4: Candle Body Percentage between 5% and 68%
+        const candleRange = firstCandle.high - firstCandle.low;
+        const candleBody = Math.abs(firstCandle.close - firstCandle.open);
+        const bodyPct = candleRange > 0 ? (candleBody / candleRange) * 100 : 0;
+        bodyPctVal = bodyPct;
+        const isBodyValid = bodyPct >= 5 && bodyPct <= 68;
+
+        // STEP 5: Final Signal PASS when all conditions are satisfied (including bullish qualification)
+        const passesConfluence = isBullishQualified && touchesLowerOrb && isBbPositionValid && isBodyValid;
         finalConfluence = passesConfluence ? 'PASS' : 'FAIL';
 
         let breakoutIdx = -1;
@@ -1055,7 +1063,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
 
         if (passesConfluence) {
           superOrbSetupTime = firstCandle.timeStr;
-          if (breakoutIdx === -1 || !isBullishQualified) {
+          if (breakoutIdx === -1) {
             hasSuperOrbSetupForming = true;
           } else {
             hasLowerBbOrbBreak = true;
@@ -1782,6 +1790,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           orbTouchYesNo,
           bbPositionStr,
           bbPositionPct,
+          bodyPct: Math.round(bodyPctVal * 10) / 10,
           orbLowPrice: Math.round(orbLow * 100) / 100,
           bbLowerPrice,
           bbMiddlePrice,
@@ -2785,6 +2794,12 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                       <div className="bg-slate-900/90 p-2 rounded-xl border border-slate-800 flex justify-between">
                         <span className="text-slate-400">Lower BB Price:</span>
                         <strong className="text-amber-300 font-mono">₹{stock.superOrbMetrics.bbLowerPrice}</strong>
+                      </div>
+                      <div className="bg-slate-900/90 p-2 rounded-xl border border-slate-800 flex justify-between col-span-2">
+                        <span className="text-slate-400">Candle Body % (5%-68%):</span>
+                        <strong className={stock.superOrbMetrics.bodyPct >= 5 && stock.superOrbMetrics.bodyPct <= 68 ? 'text-emerald-300 font-black' : 'text-rose-300 font-black'}>
+                          {stock.superOrbMetrics.bodyPct}%
+                        </strong>
                       </div>
                       <div className="bg-slate-900/90 p-2 rounded-xl border border-slate-800 flex justify-between col-span-2">
                         <span className="text-slate-400">Middle BB Price:</span>
