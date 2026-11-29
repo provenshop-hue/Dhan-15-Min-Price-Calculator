@@ -1012,21 +1012,11 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         const stdDev = Math.abs(high - low) / 3.5 || (close * 0.015);
         const lowerBand = middleBand - (2 * stdDev);
 
-        const openingTouchesOrbLow = firstCandle.low <= orbLow * 1.012 && firstCandle.low >= orbLow * 0.985;
-        const openingBounces = firstCandle.close > firstCandle.low;
+        const openingTouchesOrbLow = firstCandle.low <= orbLow * 1.008 && firstCandle.low >= orbLow * 0.985;
+        const openingBounces = firstCandle.close > firstCandle.low && firstCandle.close >= firstCandle.open * 0.998;
+        const orbLowInLowerHalf = orbLow <= middleBand;
 
-        const centerEma = stock.ema20 !== undefined && stock.ema20 !== null ? stock.ema20 : middleBand;
-        const orbLowInLowerHalf = orbLow <= centerEma;
-
-        const openingRange = Math.max(0.01, firstCandle.high - firstCandle.low);
-        const openingBody = Math.abs(firstCandle.close - firstCandle.open);
-        const openingBodyPct = (openingBody / openingRange) * 100;
-        const openingBodyInRange = openingBodyPct >= 2 && openingBodyPct <= 68;
-
-        const firstCandleRsi = firstCandle.rsi !== undefined && firstCandle.rsi !== null ? firstCandle.rsi : rsi;
-        const rsiAbove50 = firstCandleRsi >= 50;
-
-        const openingConditionMet = openingTouchesOrbLow && openingBounces && orbLowInLowerHalf && openingBodyInRange && rsiAbove50;
+        const openingConditionMet = openingTouchesOrbLow && openingBounces && orbLowInLowerHalf;
 
         let breakoutIdx = -1;
         for (let i = 0; i < stock.rsiTimeline.length; i++) {
