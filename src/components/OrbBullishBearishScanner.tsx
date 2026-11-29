@@ -1027,9 +1027,9 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         bbLowerPrice = Math.round(lowerBand * 100) / 100;
         bbMiddlePrice = Math.round(middleBand * 100) / 100;
 
-        // Condition 1: First Opening candle wick must touch the lower orb line and should have bounced a little atleast
+        // Condition 1: First Opening candle lower wick touches the lower orb line (bounce not required)
         const orbLower = orbLow;
-        const touchesLowerOrb = firstCandle.low <= orbLower * 1.002 && firstCandle.close > firstCandle.low;
+        const touchesLowerOrb = firstCandle.low <= orbLower * 1.002 && firstCandle.high >= orbLower * 0.995;
         orbTouchYesNo = touchesLowerOrb ? 'YES' : 'NO';
 
         // Condition 2: The lower orb line must be located in the lower bollinger band level below the middle line of bollinger band
