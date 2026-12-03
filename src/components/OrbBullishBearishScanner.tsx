@@ -1057,7 +1057,9 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         const upperWickPct = (upperWick / range) * 100;
         const lowerWickPct = (lowerWick / range) * 100;
 
-        if (rsi >= 60 && bodyPct <= 25 && upperWickPct >= 40 && lowerWickPct <= 20) {
+        const isBearishCandle = firstCandle.close < firstCandle.open;
+
+        if (rsi >= 60 && isBearishCandle && bodyPct <= 25 && upperWickPct >= 40 && lowerWickPct <= 20) {
           hasTinyWick = true;
           tinyWickRsi = Math.round(rsi * 10) / 10;
         }
