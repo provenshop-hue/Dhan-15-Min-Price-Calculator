@@ -89,7 +89,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
   activeTimingFilter,
   onClearTimingFilter
 }) => {
-  const [activeTab, setActiveTab] = useState<'bullish' | 'bearish' | 'super_break_bull' | 'super_break_bear' | 'failed_retest' | 'orb_low_bounce' | 'bounce_candle_strength' | 'orb_zero_reversal' | 'bounce_great' | 'lightning_scalp' | 'no_retest' | 'break_and_continue' | 'orb_with_volume' | 'lowest_volume_concept' | 'bounce_and_one_direction' | 'failed_stocks' | 'bounce_after_dip' | 'bounce_after_down' | 'bounce_lower_bb' | 'orb_break_no_reversal' | 'lower_bb_orb_break' | 'priority_bb_break' | 'orb_rocket_bounce' | 'strong_bullish_bounce' | 'strong_bearish_bounce' | 'middle_bb_break' | 'extreme_orb_rocket' | 'recent_discovery'>('recent_discovery');
+  const [activeTab, setActiveTab] = useState<'bullish' | 'bearish' | 'super_break_bull' | 'super_break_bear' | 'failed_retest' | 'orb_low_bounce' | 'bounce_candle_strength' | 'orb_zero_reversal' | 'bounce_great' | 'lightning_scalp' | 'no_retest' | 'break_and_continue' | 'orb_with_volume' | 'lowest_volume_concept' | 'bounce_and_one_direction' | 'failed_stocks' | 'bounce_after_dip' | 'bounce_after_down' | 'bounce_lower_bb' | 'orb_break_no_reversal' | 'lower_bb_orb_break' | 'priority_bb_break' | 'tiny_wick' | 'orb_rocket_bounce' | 'strong_bullish_bounce' | 'strong_bearish_bounce' | 'middle_bb_break' | 'extreme_orb_rocket' | 'recent_discovery'>('recent_discovery');
   const [searchTerm, setSearchTerm] = useState('');
   const [sortBy, setSortBy] = useState<'BREAK_PCT' | 'LOWER_BREAK_PCT' | 'JUST_HIT' | 'HEIGHT_PCT' | 'SYMBOL'>('BREAK_PCT');
   const [shallITakeThisStock, setShallITakeThisStock] = useState<StockCalculated | null>(null);
@@ -1041,6 +1041,28 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         }
       }
 
+      let hasTinyWick = false;
+      let tinyWickTime = '09:30 AM';
+      let tinyWickRsi = 0;
+
+      if (stock.rsiTimeline && stock.rsiTimeline.length > 0) {
+        const firstCandle = stock.rsiTimeline[0];
+        const rsi = firstCandle.rsi || 0;
+        const range = Math.max(1e-4, firstCandle.high - firstCandle.low);
+        const body = Math.abs(firstCandle.close - firstCandle.open);
+        const upperWick = firstCandle.high - Math.max(firstCandle.open, firstCandle.close);
+        const lowerWick = Math.min(firstCandle.open, firstCandle.close) - firstCandle.low;
+
+        const bodyPct = (body / range) * 100;
+        const upperWickPct = (upperWick / range) * 100;
+        const lowerWickPct = (lowerWick / range) * 100;
+
+        if (rsi >= 60 && bodyPct <= 25 && upperWickPct >= 40 && lowerWickPct <= 20) {
+          hasTinyWick = true;
+          tinyWickRsi = Math.round(rsi * 10) / 10;
+        }
+      }
+
       let hasPriorityBbBreak = false;
       let priorityBbBreakTime = '-';
 
@@ -1759,6 +1781,9 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         lowerBbOpeningClose,
         hasPriorityBbBreak,
         priorityBbBreakTime: capTimeAtCurrentClock(priorityBbBreakTime),
+        hasTinyWick,
+        tinyWickTime: capTimeAtCurrentClock(tinyWickTime),
+        tinyWickRsi,
         isExtremeBullishOrbRocket,
         isExtremeBearishOrbRocket,
         hasStrongBullishBounce,
@@ -1826,6 +1851,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       if (activeTab === 'bounce_lower_bb' && !s.hasBounceLowerBb) return false;
       if (activeTab === 'orb_break_no_reversal' && !s.hasOrbBreakNoReversal) return false;
       if (activeTab === 'lower_bb_orb_break' && !s.hasLowerBbOrbBreak) return false;
+      if (activeTab === 'tiny_wick' && !s.hasTinyWick) return false;
       if (activeTab === 'strong_bullish_bounce' && !s.hasStrongBullishBounce) return false;
       if (activeTab === 'strong_bearish_bounce' && !s.hasStrongBearishBounce) return false;
       if (activeTab === 'middle_bb_break' && !s.hasMiddleBbBreak) return false;
@@ -1912,6 +1938,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
   const bounceLowerBbCount = processedOrbStocks.filter(s => s.hasBounceLowerBb).length;
   const orbBreakNoReversalCount = processedOrbStocks.filter(s => s.hasOrbBreakNoReversal).length;
   const lowerBbOrbBreakCount = processedOrbStocks.filter(s => s.hasLowerBbOrbBreak).length;
+  const tinyWickCount = processedOrbStocks.filter(s => s.hasTinyWick).length;
   const priorityBbBreakCount = processedOrbStocks.filter(s => s.hasPriorityBbBreak).length;
   const orbRocketBounceCount = processedOrbStocks.filter(s => s.hasOrbRocketBounce).length;
   const strongBullishBounceCount = processedOrbStocks.filter(s => s.hasStrongBullishBounce).length;
@@ -2049,6 +2076,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
               { id: 'bounce_after_down', label: `📉 Bounce after Down (${bounceAfterDownCount})`, icon: TrendingDown, color: 'text-rose-300', activeClass: 'bg-rose-600 text-white font-black shadow-lg shadow-rose-600/30 border border-rose-500' },
               { id: 'bounce_lower_bb', label: `📉 Lower BB Level (${bounceLowerBbCount})`, icon: ShieldCheck, color: 'text-cyan-300', activeClass: 'bg-cyan-600 text-white font-black shadow-lg shadow-cyan-600/30 border border-cyan-400' },
               { id: 'lower_bb_orb_break', label: `🚀 Super ORB Break (${lowerBbOrbBreakCount})`, icon: Zap, color: 'text-amber-300', activeClass: 'bg-amber-600 text-slate-950 font-black shadow-lg shadow-amber-500/40 border border-amber-300' },
+              { id: 'tiny_wick', label: `🕯️ Tiny Wick (${tinyWickCount})`, icon: Sparkles, color: 'text-amber-300', activeClass: 'bg-amber-600 text-white font-black shadow-lg shadow-amber-500/30 border border-amber-400' },
               { id: 'priority_bb_break', label: `⭐ Priority BB Break (${priorityBbBreakCount})`, icon: Zap, color: 'text-amber-300', activeClass: 'bg-amber-600 text-slate-950 font-black shadow-lg shadow-amber-500/40 border border-amber-300' },
               { id: 'orb_rocket_bounce', label: `🚀 ORB Rocket Bounce (${orbRocketBounceCount})`, icon: Sparkles, color: 'text-purple-300', activeClass: 'bg-purple-600 text-white font-black shadow-lg shadow-purple-600/30 border border-purple-500' },
 
@@ -2499,6 +2527,30 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                     <strong className="text-white font-black text-sm px-2.5 py-0.5 bg-emerald-500/20 border border-emerald-400 rounded-lg">
                       {stock.orbBreakNoReversalTime}
                     </strong>
+                  </div>
+                )}
+
+                {/* 🕯️ TINY WICK SETUP BANNER */}
+                {stock.hasTinyWick && (
+                  <div className="px-5 py-4 bg-gradient-to-r from-slate-950 via-amber-950/95 to-slate-950 border-b border-amber-500/50 space-y-3 font-mono shadow-inner">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <span className="text-[10px] text-amber-300 uppercase tracking-widest block font-sans font-bold">Tiny Wick 9:30 AM RSI</span>
+                        <span className="text-3xl font-black text-amber-300 tracking-tight drop-shadow">
+                          {stock.tinyWickRsi || Math.round(stock.rsi || 60)}
+                        </span>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-[10px] text-slate-400 uppercase tracking-widest block font-sans font-bold">Signal Time</span>
+                        <span className="text-2xl font-black text-cyan-300 tracking-tight drop-shadow">
+                          {stock.tinyWickTime}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="bg-emerald-500 text-slate-950 font-black text-xs px-3 py-1.5 rounded-xl text-center shadow animate-pulse tracking-wide">
+                      🕯️ TINY BODY + LONG UPPER WICK + MIN RSI &ge; 60 @ 9:30 AM
+                    </div>
                   </div>
                 )}
 
