@@ -106,9 +106,6 @@ export interface StockCalculated {
   lowerBbOpeningClose?: number;
   hasPriorityBbBreak?: boolean;
   priorityBbBreakTime?: string;
-  hasTinyWick?: boolean;
-  tinyWickTime?: string;
-  tinyWickRsi?: number;
   hasOrbRocketBounce?: boolean;
   orbRocketBounceTime?: string;
   hasStrongBullishBounce?: boolean;
