@@ -2521,22 +2521,22 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                     </div>
 
                     {/* Opening 15m Candle OHLC */}
-                    <div className="bg-slate-950/80 border border-amber-500/30 rounded-xl p-2.5 grid grid-cols-4 gap-2 text-center text-[11px]">
+                    <div className="bg-slate-950/80 border border-amber-500/30 rounded-xl p-3 grid grid-cols-4 gap-2 text-center text-xs">
                       <div>
-                        <span className="text-slate-400 text-[9px] block font-sans">Open</span>
-                        <strong className="text-white font-bold">₹{stock.lowerBbOpeningOpen?.toFixed(2) ?? stock.openPrice?.toFixed(2)}</strong>
+                        <span className="text-slate-400 text-[10px] block font-sans">Open</span>
+                        <strong className="text-amber-200 font-black text-sm">₹{stock.lowerBbOpeningOpen?.toFixed(2) ?? stock.openPrice?.toFixed(2)}</strong>
                       </div>
                       <div>
-                        <span className="text-slate-400 text-[9px] block font-sans">High</span>
-                        <strong className="text-emerald-400 font-bold">₹{stock.lowerBbOpeningHigh?.toFixed(2) ?? stock.highPrice?.toFixed(2)}</strong>
+                        <span className="text-slate-400 text-[10px] block font-sans">High</span>
+                        <strong className="text-amber-200 font-black text-sm">₹{stock.lowerBbOpeningHigh?.toFixed(2) ?? stock.highPrice?.toFixed(2)}</strong>
                       </div>
                       <div>
-                        <span className="text-slate-400 text-[9px] block font-sans">Low</span>
-                        <strong className="text-rose-400 font-bold">₹{stock.lowerBbOpeningLow?.toFixed(2) ?? stock.lowPrice?.toFixed(2)}</strong>
+                        <span className="text-slate-400 text-[10px] block font-sans">Low</span>
+                        <strong className="text-amber-200 font-black text-sm">₹{stock.lowerBbOpeningLow?.toFixed(2) ?? stock.lowPrice?.toFixed(2)}</strong>
                       </div>
                       <div>
-                        <span className="text-slate-400 text-[9px] block font-sans">Close</span>
-                        <strong className="text-amber-300 font-bold">₹{stock.lowerBbOpeningClose?.toFixed(2) ?? stock.closePrice?.toFixed(2)}</strong>
+                        <span className="text-slate-400 text-[10px] block font-sans">Close</span>
+                        <strong className="text-amber-200 font-black text-sm">₹{stock.lowerBbOpeningClose?.toFixed(2) ?? stock.closePrice?.toFixed(2)}</strong>
                       </div>
                     </div>
                   </div>
