@@ -1005,6 +1005,10 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       let hasLowerBbOrbBreak = false;
       let lowerBbOrbBreakTime = '-';
       let lowerBbOpeningRsi = 0;
+      let lowerBbOpeningOpen = 0;
+      let lowerBbOpeningHigh = 0;
+      let lowerBbOpeningLow = 0;
+      let lowerBbOpeningClose = 0;
 
       if (stock.rsiTimeline && stock.rsiTimeline.length > 0 && isBullishQualified) {
         const firstCandle = stock.rsiTimeline[0];
@@ -1030,6 +1034,10 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           hasLowerBbOrbBreak = true;
           lowerBbOrbBreakTime = stock.rsiTimeline[breakoutIdx].timeStr;
           lowerBbOpeningRsi = Math.round(firstCandle.rsi * 10) / 10;
+          lowerBbOpeningOpen = firstCandle.open;
+          lowerBbOpeningHigh = firstCandle.high;
+          lowerBbOpeningLow = firstCandle.low;
+          lowerBbOpeningClose = firstCandle.close;
         }
       }
 
@@ -1745,6 +1753,10 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         hasLowerBbOrbBreak,
         lowerBbOrbBreakTime: capTimeAtCurrentClock(lowerBbOrbBreakTime),
         lowerBbOpeningRsi,
+        lowerBbOpeningOpen,
+        lowerBbOpeningHigh,
+        lowerBbOpeningLow,
+        lowerBbOpeningClose,
         hasPriorityBbBreak,
         priorityBbBreakTime: capTimeAtCurrentClock(priorityBbBreakTime),
         isExtremeBullishOrbRocket,
@@ -2490,20 +2502,42 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                   </div>
                 )}
 
-                {/* 🚀 SUPER ORB BREAK EXACT OPENING RSI BANNER */}
+                {/* 🚀 SUPER ORB BREAK EXACT OPENING RSI & OHLC BANNER */}
                 {stock.hasLowerBbOrbBreak && (
-                  <div className="px-5 py-4 bg-gradient-to-r from-slate-950 via-amber-950/95 to-slate-950 border-b border-amber-500/50 flex items-center justify-between font-mono shadow-inner">
-                    <div>
-                      <span className="text-[10px] text-amber-300 uppercase tracking-widest block font-sans font-bold">Super ORB Opening Candle RSI</span>
-                      <span className="text-3xl font-black text-amber-300 tracking-tight drop-shadow">
-                        {stock.lowerBbOpeningRsi || Math.round(stock.rsi || 63)}
-                      </span>
+                  <div className="px-5 py-4 bg-gradient-to-r from-slate-950 via-amber-950/95 to-slate-950 border-b border-amber-500/50 space-y-3 font-mono shadow-inner">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <span className="text-[10px] text-amber-300 uppercase tracking-widest block font-sans font-bold">Super ORB Opening Candle RSI</span>
+                        <span className="text-3xl font-black text-amber-300 tracking-tight drop-shadow">
+                          {stock.lowerBbOpeningRsi || Math.round(stock.rsi || 63)}
+                        </span>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-[10px] text-slate-400 uppercase tracking-widest block font-sans font-bold">ORB Break Time</span>
+                        <span className="text-2xl font-black text-cyan-300 tracking-tight drop-shadow">
+                          {stock.lowerBbOrbBreakTime}
+                        </span>
+                      </div>
                     </div>
-                    <div className="text-right">
-                      <span className="text-[10px] text-slate-400 uppercase tracking-widest block font-sans font-bold">ORB Break Time</span>
-                      <span className="text-2xl font-black text-cyan-300 tracking-tight drop-shadow">
-                        {stock.lowerBbOrbBreakTime}
-                      </span>
+
+                    {/* Opening 15m Candle OHLC */}
+                    <div className="bg-slate-950/80 border border-amber-500/30 rounded-xl p-2.5 grid grid-cols-4 gap-2 text-center text-[11px]">
+                      <div>
+                        <span className="text-slate-400 text-[9px] block font-sans">Open</span>
+                        <strong className="text-white font-bold">₹{stock.lowerBbOpeningOpen?.toFixed(2) ?? stock.openPrice?.toFixed(2)}</strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 text-[9px] block font-sans">High</span>
+                        <strong className="text-emerald-400 font-bold">₹{stock.lowerBbOpeningHigh?.toFixed(2) ?? stock.highPrice?.toFixed(2)}</strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 text-[9px] block font-sans">Low</span>
+                        <strong className="text-rose-400 font-bold">₹{stock.lowerBbOpeningLow?.toFixed(2) ?? stock.lowPrice?.toFixed(2)}</strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 text-[9px] block font-sans">Close</span>
+                        <strong className="text-amber-300 font-bold">₹{stock.lowerBbOpeningClose?.toFixed(2) ?? stock.closePrice?.toFixed(2)}</strong>
+                      </div>
                     </div>
                   </div>
                 )}

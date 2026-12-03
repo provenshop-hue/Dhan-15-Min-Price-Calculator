@@ -100,6 +100,10 @@ export interface StockCalculated {
   hasLowerBbOrbBreak?: boolean;
   lowerBbOrbBreakTime?: string;
   lowerBbOpeningRsi?: number;
+  lowerBbOpeningOpen?: number;
+  lowerBbOpeningHigh?: number;
+  lowerBbOpeningLow?: number;
+  lowerBbOpeningClose?: number;
   hasPriorityBbBreak?: boolean;
   priorityBbBreakTime?: string;
   hasOrbRocketBounce?: boolean;
