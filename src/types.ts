@@ -97,6 +97,9 @@ export interface StockCalculated {
   hasOrbSuper?: boolean;
   orbSuperBreakTime?: string;
   hasOrbSuperForming?: boolean;
+  hasLowerBbOrbBreak?: boolean;
+  lowerBbOrbBreakTime?: string;
+  lowerBbOpeningRsi?: number;
   hasPriorityBbBreak?: boolean;
   priorityBbBreakTime?: string;
   hasOrbRocketBounce?: boolean;

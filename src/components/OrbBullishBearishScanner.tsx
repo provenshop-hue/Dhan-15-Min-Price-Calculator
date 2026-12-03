@@ -1004,6 +1004,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
 
       let hasLowerBbOrbBreak = false;
       let lowerBbOrbBreakTime = '-';
+      let lowerBbOpeningRsi = 0;
 
       if (stock.rsiTimeline && stock.rsiTimeline.length > 0 && isBullishQualified) {
         const firstCandle = stock.rsiTimeline[0];
@@ -1014,7 +1015,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         const isBullishOpening = firstCandle.close >= firstCandle.open * 0.998;
         const openingWickTouchesLowerBb = firstCandle.low <= lowerBand * 1.025 && firstCandle.low >= lowerBand * 0.950;
         const orbLowInLowerHalf = orbLow <= middleBand;
-        const openingRsiOk = firstCandle.rsi >= 65;
+        const openingRsiOk = firstCandle.rsi >= 63;
 
         let breakoutIdx = -1;
         for (let i = 0; i < stock.rsiTimeline.length; i++) {
@@ -1028,6 +1029,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         if (breakoutIdx !== -1 && isBullishOpening && openingWickTouchesLowerBb && orbLowInLowerHalf && openingRsiOk) {
           hasLowerBbOrbBreak = true;
           lowerBbOrbBreakTime = stock.rsiTimeline[breakoutIdx].timeStr;
+          lowerBbOpeningRsi = Math.round(firstCandle.rsi * 10) / 10;
         }
       }
 
@@ -1742,6 +1744,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         orbBreakNoReversalTime: capTimeAtCurrentClock(orbBreakNoReversalTime),
         hasLowerBbOrbBreak,
         lowerBbOrbBreakTime: capTimeAtCurrentClock(lowerBbOrbBreakTime),
+        lowerBbOpeningRsi,
         hasPriorityBbBreak,
         priorityBbBreakTime: capTimeAtCurrentClock(priorityBbBreakTime),
         isExtremeBullishOrbRocket,
@@ -2484,6 +2487,24 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                     <strong className="text-white font-black text-sm px-2.5 py-0.5 bg-emerald-500/20 border border-emerald-400 rounded-lg">
                       {stock.orbBreakNoReversalTime}
                     </strong>
+                  </div>
+                )}
+
+                {/* 🚀 SUPER ORB BREAK EXACT OPENING RSI BANNER */}
+                {stock.hasLowerBbOrbBreak && (
+                  <div className="px-5 py-4 bg-gradient-to-r from-slate-950 via-amber-950/95 to-slate-950 border-b border-amber-500/50 flex items-center justify-between font-mono shadow-inner">
+                    <div>
+                      <span className="text-[10px] text-amber-300 uppercase tracking-widest block font-sans font-bold">Super ORB Opening Candle RSI</span>
+                      <span className="text-3xl font-black text-amber-300 tracking-tight drop-shadow">
+                        {stock.lowerBbOpeningRsi || Math.round(stock.rsi || 63)}
+                      </span>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-[10px] text-slate-400 uppercase tracking-widest block font-sans font-bold">ORB Break Time</span>
+                      <span className="text-2xl font-black text-cyan-300 tracking-tight drop-shadow">
+                        {stock.lowerBbOrbBreakTime}
+                      </span>
+                    </div>
                   </div>
                 )}
 
