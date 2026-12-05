@@ -1887,13 +1887,9 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           const open = sAny.openPrice ?? 100;
           const close = sAny.closePrice ?? open;
           const high = sAny.highPrice ?? close * 1.008;
-          const low = sAny.lowPrice ?? close * 0.992;
           const prevClose = sAny.previousClose ?? open * 0.995;
 
           const prevHighEst = high * 0.995;
-          const prevLowEst = low * 1.005;
-          const pivot = (prevHighEst + prevLowEst + prevClose) / 3;
-          const r1 = (2 * pivot) - prevLowEst;
 
           const firstCandle = sAny.rsiTimeline?.[0];
           const firstCandleBullish = firstCandle && firstCandle.close > firstCandle.open;
@@ -1902,17 +1898,17 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           const rsi = sAny.rsi ?? 0;
           const isRsiValid = rsi >= 66 && rsi <= 73;
           const isBullishCandle = close > open;
-          const isR1Crossed = close >= r1;
+          const isOpenLow = Boolean(sAny.isOpenEqualLow);
 
-          const allMet = Boolean(
+          const coreMet = Boolean(
             firstCandleBullish &&
             firstCandleClosesAbovePrevHigh &&
             isRsiValid &&
-            isBullishCandle &&
-            isR1Crossed
+            isBullishCandle
           );
 
-          return allMet ? 1 : 0;
+          if (!coreMet) return 0;
+          return isOpenLow ? 2 : 1;
         };
 
         const scoreA = getPriorityScore(a);
@@ -2610,13 +2606,8 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                       const open = sAny.openPrice ?? 100;
                       const close = sAny.closePrice ?? open;
                       const high = sAny.highPrice ?? close * 1.008;
-                      const low = sAny.lowPrice ?? close * 0.992;
                       const prevClose = sAny.previousClose ?? open * 0.995;
-
                       const prevHighEst = high * 0.995;
-                      const prevLowEst = low * 1.005;
-                      const pivot = (prevHighEst + prevLowEst + prevClose) / 3;
-                      const r1 = (2 * pivot) - prevLowEst;
 
                       const firstCandle = sAny.rsiTimeline?.[0];
                       const firstCandleBullish = firstCandle && firstCandle.close > firstCandle.open;
@@ -2625,20 +2616,19 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                       const rsi = sAny.rsi ?? 0;
                       const isRsiValid = rsi >= 66 && rsi <= 73;
                       const isBullishCandle = close > open;
-                      const isR1Crossed = close >= r1;
+                      const isOpenLow = Boolean(sAny.isOpenEqualLow);
 
                       const isPriority = Boolean(
                         firstCandleBullish &&
                         firstCandleClosesAbovePrevHigh &&
                         isRsiValid &&
-                        isBullishCandle &&
-                        isR1Crossed
+                        isBullishCandle
                       );
 
                       if (!isPriority) return null;
                       return (
                         <div className="bg-amber-400 text-slate-950 font-black text-xs px-3 py-1.5 rounded-xl text-center shadow-lg animate-pulse tracking-wide flex items-center justify-center gap-1.5">
-                          <span>⭐ TOP PRIORITY (1st Candle Green &gt; PDH, RSI 66-73, Green Candle, R1 Crossed)</span>
+                          <span>⭐ TOP PRIORITY {isOpenLow ? '(OPEN = LOW BOOST)' : ''} (1st Candle Green &gt; PDH, RSI 66-73, Green Candle)</span>
                         </div>
                       );
                     })()}
