@@ -1889,7 +1889,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           const prevHigh = sAny.previousClose ?? open;
           const rsi = sAny.rsi ?? 0;
 
-          const isBullishGreen = close >= open;
+          const isBullishGreen = close > open;
           const isAbovePrevHigh = close > prevHigh;
           const isRsiAbove66 = rsi >= 66;
 
@@ -2593,7 +2593,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                       const prevHigh = sAny.previousClose ?? open;
                       const rsi = sAny.rsi ?? 0;
 
-                      const isBullishGreen = close >= open;
+                      const isBullishGreen = close > open;
                       const isAbovePrevHigh = close > prevHigh;
                       const isRsiAbove66 = rsi >= 66;
 
