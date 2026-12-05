@@ -1853,6 +1853,15 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       }
       return true;
     }).sort((a, b) => {
+      if (activeTab === 'lower_bb_orb_break') {
+        const prevHighA = a.previousClose ?? a.openPrice ?? 0;
+        const prevHighB = b.previousClose ?? b.openPrice ?? 0;
+        const isPriorityA = (a.closePrice ?? 0) > prevHighA && (a.rsi ?? 0) >= 65 && (a.rsi ?? 0) <= 73 && (a.breakMinutesFromOpen > 0);
+        const isPriorityB = (b.closePrice ?? 0) > prevHighB && (b.rsi ?? 0) >= 65 && (b.rsi ?? 0) <= 73 && (b.breakMinutesFromOpen > 0);
+        if (isPriorityA && !isPriorityB) return -1;
+        if (!isPriorityA && isPriorityB) return 1;
+      }
+
       if (activeTab === 'recent_discovery') {
         const timeA = parseTimeToMinutes(a.discoveryTime);
         const timeB = parseTimeToMinutes(b.discoveryTime);
@@ -2508,6 +2517,11 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                     {stock.isOpenEqualLow && (
                       <div className="bg-emerald-500 text-slate-950 font-black text-sm px-3 py-1.5 rounded-xl text-center shadow-lg animate-pulse tracking-wide flex items-center justify-center gap-1.5">
                         <span>🟢 OPEN = LOW DETECTED</span>
+                      </div>
+                    )}
+                    {stock.hasLowerBbOrbBreak && (stock.closePrice ?? 0) > (stock.previousClose ?? stock.openPrice ?? 0) && (stock.rsi ?? 0) >= 65 && (stock.rsi ?? 0) <= 73 && (stock.breakMinutesFromOpen > 0) && (
+                      <div className="bg-amber-400 text-slate-950 font-black text-xs px-3 py-1.5 rounded-xl text-center shadow-lg animate-pulse tracking-wide flex items-center justify-center gap-1.5">
+                        <span>⭐ TOP 6 PRIORITY (RSI 65-73 &gt; Prev High)</span>
                       </div>
                     )}
                     <div className="flex items-center justify-between">
