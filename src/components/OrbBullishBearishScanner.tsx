@@ -1881,6 +1881,28 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       }
       return true;
     }).sort((a, b) => {
+      if (activeTab === 'lower_bb_orb_break') {
+        const getPriorityScore = (st: StockCalculated) => {
+          const sAny = st as any;
+          const close = sAny.closePrice ?? 0;
+          const open = sAny.openPrice ?? 0;
+          const prevHigh = sAny.previousClose ?? open;
+          const rsi = sAny.rsi ?? 0;
+
+          const isBullishGreen = close >= open;
+          const isAbovePrevHigh = close > prevHigh;
+          const isRsiAbove66 = rsi >= 66;
+
+          return (isBullishGreen && isAbovePrevHigh && isRsiAbove66) ? 1 : 0;
+        };
+
+        const scoreA = getPriorityScore(a);
+        const scoreB = getPriorityScore(b);
+        if (scoreA !== scoreB) {
+          return scoreB - scoreA;
+        }
+      }
+
       if (activeTab === 'recent_discovery') {
         const timeA = parseTimeToMinutes(a.discoveryTime);
         const timeB = parseTimeToMinutes(b.discoveryTime);
@@ -2564,6 +2586,25 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                         <span>🟢 OPEN = LOW DETECTED</span>
                       </div>
                     )}
+                    {stock.hasLowerBbOrbBreak && (() => {
+                      const sAny = stock as any;
+                      const close = sAny.closePrice ?? 0;
+                      const open = sAny.openPrice ?? 0;
+                      const prevHigh = sAny.previousClose ?? open;
+                      const rsi = sAny.rsi ?? 0;
+
+                      const isBullishGreen = close >= open;
+                      const isAbovePrevHigh = close > prevHigh;
+                      const isRsiAbove66 = rsi >= 66;
+
+                      const isPriority = isBullishGreen && isAbovePrevHigh && isRsiAbove66;
+                      if (!isPriority) return null;
+                      return (
+                        <div className="bg-amber-400 text-slate-950 font-black text-xs px-3 py-1.5 rounded-xl text-center shadow-lg animate-pulse tracking-wide flex items-center justify-center gap-1.5">
+                          <span>⭐ TOP PRIORITY (Green Candle, RSI &gt; 66, &gt; Prev High)</span>
+                        </div>
+                      );
+                    })()}
                     <div className="flex items-center justify-between">
                       <div>
                         <span className="text-[10px] text-amber-300 uppercase tracking-widest block font-sans font-bold">Super ORB Opening Candle RSI</span>
