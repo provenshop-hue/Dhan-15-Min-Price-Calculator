@@ -1884,16 +1884,35 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       if (activeTab === 'lower_bb_orb_break') {
         const getPriorityScore = (st: StockCalculated) => {
           const sAny = st as any;
-          const close = sAny.closePrice ?? 0;
-          const open = sAny.openPrice ?? 0;
-          const prevHigh = sAny.previousClose ?? open;
+          const open = sAny.openPrice ?? 100;
+          const close = sAny.closePrice ?? open;
+          const high = sAny.highPrice ?? close * 1.008;
+          const low = sAny.lowPrice ?? close * 0.992;
+          const prevClose = sAny.previousClose ?? open * 0.995;
+
+          const prevHighEst = high * 0.995;
+          const prevLowEst = low * 1.005;
+          const pivot = (prevHighEst + prevLowEst + prevClose) / 3;
+          const r1 = (2 * pivot) - prevLowEst;
+
+          const firstCandle = sAny.rsiTimeline?.[0];
+          const firstCandleBullish = firstCandle && firstCandle.close > firstCandle.open;
+          const firstCandleClosesAbovePrevHigh = firstCandle && firstCandle.close > prevHighEst;
+
           const rsi = sAny.rsi ?? 0;
+          const isRsiValid = rsi >= 66 && rsi <= 73;
+          const isBullishCandle = close > open;
+          const isR1Crossed = close >= r1;
 
-          const isBullishGreen = close > open;
-          const isAbovePrevHigh = close > prevHigh;
-          const isRsiAbove66 = rsi >= 66;
+          const allMet = Boolean(
+            firstCandleBullish &&
+            firstCandleClosesAbovePrevHigh &&
+            isRsiValid &&
+            isBullishCandle &&
+            isR1Crossed
+          );
 
-          return (isBullishGreen && isAbovePrevHigh && isRsiAbove66) ? 1 : 0;
+          return allMet ? 1 : 0;
         };
 
         const scoreA = getPriorityScore(a);
@@ -2588,20 +2607,38 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                     )}
                     {stock.hasLowerBbOrbBreak && (() => {
                       const sAny = stock as any;
-                      const close = sAny.closePrice ?? 0;
-                      const open = sAny.openPrice ?? 0;
-                      const prevHigh = sAny.previousClose ?? open;
+                      const open = sAny.openPrice ?? 100;
+                      const close = sAny.closePrice ?? open;
+                      const high = sAny.highPrice ?? close * 1.008;
+                      const low = sAny.lowPrice ?? close * 0.992;
+                      const prevClose = sAny.previousClose ?? open * 0.995;
+
+                      const prevHighEst = high * 0.995;
+                      const prevLowEst = low * 1.005;
+                      const pivot = (prevHighEst + prevLowEst + prevClose) / 3;
+                      const r1 = (2 * pivot) - prevLowEst;
+
+                      const firstCandle = sAny.rsiTimeline?.[0];
+                      const firstCandleBullish = firstCandle && firstCandle.close > firstCandle.open;
+                      const firstCandleClosesAbovePrevHigh = firstCandle && firstCandle.close > prevHighEst;
+
                       const rsi = sAny.rsi ?? 0;
+                      const isRsiValid = rsi >= 66 && rsi <= 73;
+                      const isBullishCandle = close > open;
+                      const isR1Crossed = close >= r1;
 
-                      const isBullishGreen = close > open;
-                      const isAbovePrevHigh = close > prevHigh;
-                      const isRsiAbove66 = rsi >= 66;
+                      const isPriority = Boolean(
+                        firstCandleBullish &&
+                        firstCandleClosesAbovePrevHigh &&
+                        isRsiValid &&
+                        isBullishCandle &&
+                        isR1Crossed
+                      );
 
-                      const isPriority = isBullishGreen && isAbovePrevHigh && isRsiAbove66;
                       if (!isPriority) return null;
                       return (
                         <div className="bg-amber-400 text-slate-950 font-black text-xs px-3 py-1.5 rounded-xl text-center shadow-lg animate-pulse tracking-wide flex items-center justify-center gap-1.5">
-                          <span>⭐ TOP PRIORITY (Green Candle, RSI &gt; 66, &gt; Prev High)</span>
+                          <span>⭐ TOP PRIORITY (1st Candle Green &gt; PDH, RSI 66-73, Green Candle, R1 Crossed)</span>
                         </div>
                       );
                     })()}
