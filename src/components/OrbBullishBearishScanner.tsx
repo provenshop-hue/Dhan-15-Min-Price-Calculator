@@ -1854,12 +1854,30 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       return true;
     }).sort((a, b) => {
       if (activeTab === 'lower_bb_orb_break') {
-        const prevHighA = a.previousClose ?? a.openPrice ?? 0;
-        const prevHighB = b.previousClose ?? b.openPrice ?? 0;
-        const isPriorityA = (a.closePrice ?? 0) > prevHighA && (a.rsi ?? 0) >= 65 && (a.rsi ?? 0) <= 73 && (a.breakMinutesFromOpen > 0);
-        const isPriorityB = (b.closePrice ?? 0) > prevHighB && (b.rsi ?? 0) >= 65 && (b.rsi ?? 0) <= 73 && (b.breakMinutesFromOpen > 0);
-        if (isPriorityA && !isPriorityB) return -1;
-        if (!isPriorityA && isPriorityB) return 1;
+        const getPriorityScore = (st: StockCalculated) => {
+          const sAny = st as any;
+          const high = sAny.highPrice ?? sAny.dayHigh ?? sAny.closePrice ?? 0;
+          const low = sAny.lowPrice ?? sAny.dayLow ?? sAny.closePrice ?? 0;
+          const close = sAny.closePrice ?? 0;
+          const open = sAny.openPrice ?? 0;
+          const middleBand = sAny.ema20 !== undefined && sAny.ema20 !== null ? sAny.ema20 : (high + low + (close * 2)) / 4;
+          const orbLow = sAny.orbLow ?? low;
+          const prevHigh = sAny.previousClose ?? open;
+          
+          const isAbovePrevHigh = close > prevHigh;
+          const isRsiValid = (sAny.rsi ?? 0) >= 65 && (sAny.rsi ?? 0) <= 73;
+          const isLowerOrbInLowerHalf = orbLow <= middleBand;
+          const isBullishGreen = close >= open;
+          const isAfterFirstCandle = (sAny.breakMinutesFromOpen ?? 0) > 0;
+
+          return (isAbovePrevHigh && isRsiValid && isLowerOrbInLowerHalf && isBullishGreen && isAfterFirstCandle) ? 1 : 0;
+        };
+
+        const scoreA = getPriorityScore(a);
+        const scoreB = getPriorityScore(b);
+        if (scoreA !== scoreB) {
+          return scoreB - scoreA;
+        }
       }
 
       if (activeTab === 'recent_discovery') {
@@ -2519,11 +2537,22 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                         <span>🟢 OPEN = LOW DETECTED</span>
                       </div>
                     )}
-                    {stock.hasLowerBbOrbBreak && (stock.closePrice ?? 0) > (stock.previousClose ?? stock.openPrice ?? 0) && (stock.rsi ?? 0) >= 65 && (stock.rsi ?? 0) <= 73 && (stock.breakMinutesFromOpen > 0) && (
-                      <div className="bg-amber-400 text-slate-950 font-black text-xs px-3 py-1.5 rounded-xl text-center shadow-lg animate-pulse tracking-wide flex items-center justify-center gap-1.5">
-                        <span>⭐ TOP 6 PRIORITY (RSI 65-73 &gt; Prev High)</span>
-                      </div>
-                    )}
+                    {stock.hasLowerBbOrbBreak && (() => {
+                      const high = stock.highPrice ?? stock.dayHigh ?? stock.closePrice ?? 0;
+                      const low = stock.lowPrice ?? stock.dayLow ?? stock.closePrice ?? 0;
+                      const close = stock.closePrice ?? 0;
+                      const open = stock.openPrice ?? 0;
+                      const middleBand = stock.ema20 !== undefined && stock.ema20 !== null ? stock.ema20 : (high + low + (close * 2)) / 4;
+                      const orbLow = stock.orbLow ?? low;
+                      const prevHigh = stock.previousClose ?? open;
+                      const isPriority = close > prevHigh && (stock.rsi ?? 0) >= 65 && (stock.rsi ?? 0) <= 73 && orbLow <= middleBand && close >= open && stock.breakMinutesFromOpen > 0;
+                      if (!isPriority) return null;
+                      return (
+                        <div className="bg-amber-400 text-slate-950 font-black text-xs px-3 py-1.5 rounded-xl text-center shadow-lg animate-pulse tracking-wide flex items-center justify-center gap-1.5">
+                          <span>⭐ TOP 6 PRIORITY (RSI 65-73, Lower BB Half, Green &gt; Prev High)</span>
+                        </div>
+                      );
+                    })()}
                     <div className="flex items-center justify-between">
                       <div>
                         <span className="text-[10px] text-amber-300 uppercase tracking-widest block font-sans font-bold">Super ORB Opening Candle RSI</span>
