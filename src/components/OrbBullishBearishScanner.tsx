@@ -1881,6 +1881,43 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       }
       return true;
     }).sort((a, b) => {
+      if (activeTab === 'lower_bb_orb_break') {
+        const getPriorityScore = (st: StockCalculated) => {
+          const sAny = st as any;
+          const open = sAny.openPrice ?? 100;
+          const close = sAny.closePrice ?? open;
+          const high = sAny.highPrice ?? close * 1.008;
+          const prevClose = sAny.previousClose ?? open * 0.995;
+
+          const prevHighEst = high * 0.995;
+
+          const firstCandle = sAny.rsiTimeline?.[0];
+          const firstCandleBullish = firstCandle && firstCandle.close > firstCandle.open;
+          const firstCandleClosesAbovePrevHigh = firstCandle && firstCandle.close > prevHighEst;
+
+          const rsi = sAny.rsi ?? 0;
+          const isRsiValid = rsi >= 66 && rsi <= 73;
+          const isBullishCandle = close > open;
+          const isOpenLow = Boolean(sAny.isOpenEqualLow);
+
+          const coreMet = Boolean(
+            firstCandleBullish &&
+            firstCandleClosesAbovePrevHigh &&
+            isRsiValid &&
+            isBullishCandle
+          );
+
+          if (!coreMet) return 0;
+          return isOpenLow ? 2 : 1;
+        };
+
+        const scoreA = getPriorityScore(a);
+        const scoreB = getPriorityScore(b);
+        if (scoreA !== scoreB) {
+          return scoreB - scoreA;
+        }
+      }
+
       if (activeTab === 'recent_discovery') {
         const timeA = parseTimeToMinutes(a.discoveryTime);
         const timeB = parseTimeToMinutes(b.discoveryTime);
@@ -2425,7 +2462,31 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                 {/* Card Header Top: #1 Crown / Super Break / 25%+ Purple Badge */}
                 <div className="px-4 py-2 flex items-center justify-between border-b bg-slate-950 border-slate-800 text-slate-300">
                   <div className="flex items-center space-x-2">
-                    {activeTab === 'orb_low_bounce' || stock.hasOrbLowBounce ? (
+                    {stock.hasLowerBbOrbBreak ? (() => {
+                      const sAny = stock as any;
+                      const open = sAny.openPrice ?? 100;
+                      const close = sAny.closePrice ?? open;
+                      const high = sAny.highPrice ?? close * 1.008;
+                      const prevClose = sAny.previousClose ?? open * 0.995;
+                      const prevHighEst = high * 0.995;
+                      const firstCandle = sAny.rsiTimeline?.[0];
+                      const firstCandleBullish = firstCandle && firstCandle.close > firstCandle.open;
+                      const firstCandleClosesAbovePrevHigh = firstCandle && firstCandle.close > prevHighEst;
+                      const rsi = sAny.rsi ?? 0;
+                      const isRsiValid = rsi >= 66 && rsi <= 73;
+                      const isBullishCandle = close > open;
+                      const isOpenLow = Boolean(sAny.isOpenEqualLow);
+                      const isPriority = Boolean(firstCandleBullish && firstCandleClosesAbovePrevHigh && isRsiValid && isBullishCandle);
+
+                      if (isPriority) {
+                        return (
+                          <span className="bg-amber-400 text-slate-950 text-[10px] px-2.5 py-1 rounded font-black uppercase tracking-wider shadow-md animate-pulse flex items-center gap-1">
+                            ⭐ TOP PRIORITY {isOpenLow ? '(OPEN=LOW)' : ''} (1st Green &gt; PDH, RSI 66-73)
+                          </span>
+                        );
+                      }
+                      return <span className="bg-amber-600/30 text-amber-300 text-[10px] px-2 py-1 rounded font-bold">🚀 Super ORB Break</span>;
+                    })() : activeTab === 'orb_low_bounce' || stock.hasOrbLowBounce ? (
                       <span className={`text-[10px] px-2.5 py-1 rounded font-black uppercase tracking-wider ${
                         stock.orbBounceType === 'BULLISH_SUPPORT_BOUNCE' 
                           ? 'bg-emerald-500 text-slate-950 flex items-center gap-1 shadow-md animate-pulse' 
@@ -2564,6 +2625,37 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                         <span>🟢 OPEN = LOW DETECTED</span>
                       </div>
                     )}
+                    {stock.hasLowerBbOrbBreak && (() => {
+                      const sAny = stock as any;
+                      const open = sAny.openPrice ?? 100;
+                      const close = sAny.closePrice ?? open;
+                      const high = sAny.highPrice ?? close * 1.008;
+                      const prevClose = sAny.previousClose ?? open * 0.995;
+                      const prevHighEst = high * 0.995;
+
+                      const firstCandle = sAny.rsiTimeline?.[0];
+                      const firstCandleBullish = firstCandle && firstCandle.close > firstCandle.open;
+                      const firstCandleClosesAbovePrevHigh = firstCandle && firstCandle.close > prevHighEst;
+
+                      const rsi = sAny.rsi ?? 0;
+                      const isRsiValid = rsi >= 66 && rsi <= 73;
+                      const isBullishCandle = close > open;
+                      const isOpenLow = Boolean(sAny.isOpenEqualLow);
+
+                      const isPriority = Boolean(
+                        firstCandleBullish &&
+                        firstCandleClosesAbovePrevHigh &&
+                        isRsiValid &&
+                        isBullishCandle
+                      );
+
+                      if (!isPriority) return null;
+                      return (
+                        <div className="bg-amber-400 text-slate-950 font-black text-xs px-3 py-1.5 rounded-xl text-center shadow-lg animate-pulse tracking-wide flex items-center justify-center gap-1.5">
+                          <span>⭐ TOP PRIORITY {isOpenLow ? '(OPEN = LOW BOOST)' : ''} (1st Candle Green &gt; PDH, RSI 66-73, Green Candle)</span>
+                        </div>
+                      );
+                    })()}
                     <div className="flex items-center justify-between">
                       <div>
                         <span className="text-[10px] text-amber-300 uppercase tracking-widest block font-sans font-bold">Super ORB Opening Candle RSI</span>

@@ -32,6 +32,7 @@ import { Nifty50ParabolicTracker } from './components/Nifty50ParabolicTracker';
 import { EmaDynamicEngineDashboard } from './components/EmaDynamicEngineDashboard';
 import { FollowedStocksDashboard } from './components/FollowedStocksDashboard';
 import { SuperTrendColorChangeModule } from './components/SuperTrendColorChangeModule';
+import { PdhPdlRejectionModule } from './components/PdhPdlRejectionModule';
 import { getDhanSecurityId, isIndexSymbol } from './data/dhanSecurityMap';
 import { INITIAL_STOCKS, StockItem } from './data/stocks';
 import { StockCalculated, DhanApiCredentials, TrendFilterType, FadedStockRecord, StockTradeJourney, IdealOptionTrade } from './types';
@@ -214,7 +215,7 @@ export default function App() {
 
 
   // Active Dashboard View Tab
-  const [activeDashboardTab, setActiveDashboardTab] = useState<'cpr_scanner' | 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'bb_mean_reversal' | 'super_trend_color_change'>('gann');
+  const [activeDashboardTab, setActiveDashboardTab] = useState<'cpr_scanner' | 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'bb_mean_reversal' | 'super_trend_color_change' | 'pdh_pdl'>('gann');
 
   // Followed Stocks State & 2-min Polling with Alarms
   const [followedSymbols, setFollowedSymbols] = useState<string[]>(() => {
@@ -1578,6 +1579,14 @@ export default function App() {
             onFetchSingleStock={(s) => handleFetchSingleDhan(s)}
             onRefreshAll={handleFetchAllDhan}
             isLoading={isBulkLoading}
+          />
+        ) : activeDashboardTab === 'pdh_pdl' ? (
+          /* Dedicated Bearish PDH Rejection & PDL Bounce Confirmation Filter Module */
+          <PdhPdlRejectionModule
+            stocks={stocks}
+            onSelectStockDetail={(s) => setSelectedDetailStock(s)}
+            onFetchAll={handleFetchAllDhan}
+            isBulkLoading={isBulkLoading}
           />
         ) : (
           /* Dedicated AI BTST & STBT Gap Prediction Hub */
