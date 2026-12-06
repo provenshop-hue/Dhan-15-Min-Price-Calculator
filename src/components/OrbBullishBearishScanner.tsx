@@ -1906,7 +1906,14 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
 
       if (searchTerm) {
         const q = searchTerm.toLowerCase();
-        return s.symbol.toLowerCase().includes(q) || s.companyName.toLowerCase().includes(q);
+        const matchesSymbol = s.symbol.toLowerCase().includes(q);
+        const matchesCompany = s.companyName.toLowerCase().includes(q);
+        const matchesFailedType = s.failedFilterType?.toLowerCase().includes(q) || false;
+        const matchesReason = s.failureReason?.toLowerCase().includes(q) || false;
+        const matchesSubFilters = s.subFiltersList?.some((sf: any) => sf.name.toLowerCase().includes(q)) || false;
+        const matchesConditions = s.failedConditionsList?.some((c: string) => c.toLowerCase().includes(q)) || false;
+
+        return matchesSymbol || matchesCompany || matchesFailedType || matchesReason || matchesSubFilters || matchesConditions;
       }
       return true;
     }).sort((a, b) => {
@@ -2285,6 +2292,10 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                   { id: 'Break & Continue', label: 'Break & Continue' },
                   { id: 'Lower BB Level Bounce', label: 'Lower BB' },
                   { id: 'Tiny Wick Pattern', label: 'Tiny Wick' },
+                  { id: 'ORB Rocket Bounce', label: 'Rocket Bounce' },
+                  { id: 'Strong Bullish Bounce', label: 'Strong Bullish' },
+                  { id: 'Strong Bearish Bounce', label: 'Strong Bearish' },
+                  { id: 'ORB Break Middle BB', label: 'Middle BB' },
                 ].map((sub) => (
                   <button
                     key={sub.id}
