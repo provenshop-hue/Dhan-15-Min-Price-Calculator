@@ -95,6 +95,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
   const [shallITakeThisStock, setShallITakeThisStock] = useState<StockCalculated | null>(null);
   const [recentSubFilter, setRecentSubFilter] = useState<string>('ALL');
   const [zeroReversalSubFilter, setZeroReversalSubFilter] = useState<string>('ALL');
+  const [failedSubFilter, setFailedSubFilter] = useState<string>('ALL');
   const [tickerSpeed, setTickerSpeed] = useState<number>(40);
 
   const [lastFetchTime, setLastFetchTime] = useState<string>(() => {
@@ -1869,7 +1870,13 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       if (activeTab === 'break_and_continue' && !s.hasBreakAndContinue) return false;
       if (activeTab === 'lowest_volume_concept' && !s.hasLowestVolumeConcept) return false;
       if (activeTab === 'bounce_and_one_direction' && !s.hasBounceAndOneDirection) return false;
-      if (activeTab === 'failed_stocks' && !s.hasFailedStock) return false;
+      if (activeTab === 'failed_stocks') {
+        if (!s.hasFailedStock) return false;
+        if (failedSubFilter !== 'ALL') {
+          const matchesSub = s.subFiltersList?.some((sf: any) => sf.name === failedSubFilter && !sf.passed);
+          if (!matchesSub) return false;
+        }
+      }
       if (activeTab === 'bounce_after_dip' && !s.hasBounceAfterDip) return false;
       if (activeTab === 'bounce_after_down' && !s.hasBounceAfterDown) return false;
       if (activeTab === 'bounce_lower_bb' && !s.hasBounceLowerBb) return false;
@@ -2250,6 +2257,41 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                       recentSubFilter === sub.id
                         ? 'bg-amber-500 text-slate-950 shadow-md font-black ring-2 ring-amber-300/50'
+                        : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800'
+                    }`}
+                  >
+                    {sub.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* ❌ STOCKS THAT FAILED SUB-FILTERS SUB-BAR */}
+            {activeTab === 'failed_stocks' && (
+              <div className="bg-slate-950/90 p-3 rounded-xl border border-rose-500/40 flex flex-wrap items-center gap-2 shadow-inner">
+                <span className="text-xs font-black text-rose-300 uppercase tracking-wider mr-1 flex items-center gap-1.5">
+                  <ShieldAlert className="w-3.5 h-3.5 animate-pulse" /> Filter by Failed Sub-Filter:
+                </span>
+                {[
+                  { id: 'ALL', label: 'All Failed' },
+                  { id: 'ORB Breakout Qualified', label: 'ORB Qualified' },
+                  { id: 'Super Break (50%+)', label: 'Super Break' },
+                  { id: 'High Quality Breakout', label: 'High Quality' },
+                  { id: 'ORB Low Support Bounce', label: 'Support Bounce' },
+                  { id: 'Bounce Candle Strength', label: 'Bounce Strength' },
+                  { id: 'Zero Reversal', label: 'Zero Reversal' },
+                  { id: 'Lightning Scalp', label: 'Lightning Scalp' },
+                  { id: 'Pure Rocket (No Retest)', label: 'Pure Rocket' },
+                  { id: 'Break & Continue', label: 'Break & Continue' },
+                  { id: 'Lower BB Level Bounce', label: 'Lower BB' },
+                  { id: 'Tiny Wick Pattern', label: 'Tiny Wick' },
+                ].map((sub) => (
+                  <button
+                    key={sub.id}
+                    onClick={() => setFailedSubFilter(sub.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                      failedSubFilter === sub.id
+                        ? 'bg-rose-500 text-white shadow-md font-black ring-2 ring-rose-300/50'
                         : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800'
                     }`}
                   >
