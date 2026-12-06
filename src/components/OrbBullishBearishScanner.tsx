@@ -2768,6 +2768,26 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                         @{stock.failureTime}
                       </strong>
                     </div>
+
+                    {/* PROMINENT FAILED SUB-FILTER NAME CALLOUT */}
+                    <div className="bg-red-900/40 border border-red-500/60 rounded-lg p-2.5 space-y-1">
+                      <div className="text-[10px] uppercase font-black text-rose-300 tracking-wider flex items-center gap-1">
+                        <AlertCircle className="w-3.5 h-3.5 text-rose-400" />
+                        <span>Failed Sub-Filter Trigger Name:</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {stock.subFiltersList && stock.subFiltersList.filter((sf: any) => !sf.passed).length > 0 ? (
+                          stock.subFiltersList.filter((sf: any) => !sf.passed).map((sf: any, sfIdx: number) => (
+                            <span key={sfIdx} className="px-2 py-1 bg-rose-950 text-rose-200 border border-rose-500/60 font-black rounded text-[11px] flex items-center gap-1">
+                              <span>❌</span> {sf.name}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-rose-300 font-bold">{stock.failedFilterType || 'ORB Breakout Failure'}</span>
+                        )}
+                      </div>
+                    </div>
+
                     <div className="text-[11px] text-rose-100 font-sans pl-3 border-l-2 border-rose-500/60 space-y-2">
                       <div><strong>Primary Failure Reason:</strong> {stock.failureReason}</div>
                       
@@ -2784,7 +2804,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
 
                       {stock.subFiltersList && stock.subFiltersList.length > 0 && (
                         <div className="pt-1">
-                          <div className="font-extrabold text-indigo-300 uppercase tracking-wider text-[10px] mb-1.5">ORB Sub-Filters Evaluation Status:</div>
+                          <div className="font-extrabold text-indigo-300 uppercase tracking-wider text-[10px] mb-1.5">All ORB Sub-Filters Evaluation Status:</div>
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 font-mono text-[11px]">
                             {stock.subFiltersList.map((sf: any, sfIdx: number) => (
                               <div key={sfIdx} className={`px-2.5 py-1 rounded border flex items-center justify-between ${
