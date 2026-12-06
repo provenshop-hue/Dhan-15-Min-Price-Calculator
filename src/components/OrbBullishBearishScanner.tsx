@@ -1910,7 +1910,14 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         const matchesCompany = s.companyName.toLowerCase().includes(q);
         const matchesFailedType = s.failedFilterType?.toLowerCase().includes(q) || false;
         const matchesReason = s.failureReason?.toLowerCase().includes(q) || false;
-        const matchesSubFilters = s.subFiltersList?.some((sf: any) => sf.name.toLowerCase().includes(q)) || false;
+        const matchesSubFilters = s.subFiltersList?.some((sf: any) => {
+          const sfName = sf.name.toLowerCase();
+          if (sfName.includes(q)) return true;
+          if ((q.includes('super') || q.includes('orb break') || q.includes('super orb')) && (sfName.includes('super break') || sfName.includes('rocket bounce'))) return true;
+          if (q.includes('support') && sfName.includes('support bounce')) return true;
+          if (q.includes('retest') && sfName.includes('rocket')) return true;
+          return false;
+        }) || false;
         const matchesConditions = s.failedConditionsList?.some((c: string) => c.toLowerCase().includes(q)) || false;
 
         return matchesSymbol || matchesCompany || matchesFailedType || matchesReason || matchesSubFilters || matchesConditions;
@@ -2282,7 +2289,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                 {[
                   { id: 'ALL', label: 'All Failed' },
                   { id: 'ORB Breakout Qualified', label: 'ORB Qualified' },
-                  { id: 'Super Break (50%+)', label: 'Super Break' },
+                  { id: 'Super Break (50%+)', label: 'Super ORB Break' },
                   { id: 'High Quality Breakout', label: 'High Quality' },
                   { id: 'ORB Low Support Bounce', label: 'Support Bounce' },
                   { id: 'Bounce Candle Strength', label: 'Bounce Strength' },
