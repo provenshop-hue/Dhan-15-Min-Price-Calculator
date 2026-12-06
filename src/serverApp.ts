@@ -1244,6 +1244,250 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
     }
   });
 
+  // API Route: Get Kill Switch Status
+  apiRouter.post('/dhan/killswitch/status', async (req, res) => {
+    try {
+      let { clientId, accessToken } = req.body;
+      const globalSettings = loadGlobalSettings();
+      if (!clientId && globalSettings.dhanCredentials?.clientId) clientId = globalSettings.dhanCredentials.clientId;
+      if (!accessToken && globalSettings.dhanCredentials?.accessToken) accessToken = globalSettings.dhanCredentials.accessToken;
+
+      if (!clientId || !accessToken) {
+        return res.json({ success: true, status: 'DEACTIVATED', message: 'Credentials not configured, defaulting to inactive' });
+      }
+
+      const response = await fetch('https://api.dhan.co/v2/killswitch', {
+        method: 'GET',
+        headers: {
+          'client-id': clientId,
+          'access-token': accessToken,
+        }
+      });
+      const data = await response.json();
+      res.json({ success: true, data });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Failed to fetch killswitch status' });
+    }
+  });
+
+  // API Route: Manage Kill Switch (ACTIVATE / DEACTIVATE)
+  apiRouter.post('/dhan/killswitch/manage', async (req, res) => {
+    try {
+      let { clientId, accessToken, killSwitchStatus } = req.body;
+      const globalSettings = loadGlobalSettings();
+      if (!clientId && globalSettings.dhanCredentials?.clientId) clientId = globalSettings.dhanCredentials.clientId;
+      if (!accessToken && globalSettings.dhanCredentials?.accessToken) accessToken = globalSettings.dhanCredentials.accessToken;
+
+      if (!clientId || !accessToken) {
+        return res.status(400).json({ success: false, error: 'Client ID and Access Token required' });
+      }
+
+      const response = await fetch('https://api.dhan.co/v2/killswitch', {
+        method: 'POST',
+        headers: {
+          'client-id': clientId,
+          'access-token': accessToken,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ killSwitchStatus: killSwitchStatus || 'ACTIVATE' })
+      });
+      const data = await response.json();
+      res.json({ success: true, data });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Failed to manage killswitch' });
+    }
+  });
+
+  // API Route: Get Exact Positions & P&L from Dhan API
+  apiRouter.post('/dhan/positions', async (req, res) => {
+    try {
+      let { clientId, accessToken } = req.body;
+      const globalSettings = loadGlobalSettings();
+      if (!clientId && globalSettings.dhanCredentials?.clientId) clientId = globalSettings.dhanCredentials.clientId;
+      if (!accessToken && globalSettings.dhanCredentials?.accessToken) accessToken = globalSettings.dhanCredentials.accessToken;
+
+      if (!clientId || !accessToken) {
+        return res.status(400).json({ success: false, error: 'Client ID and Access Token required' });
+      }
+
+      const response = await fetch('https://api.dhan.co/v2/positions', {
+        method: 'GET',
+        headers: {
+          'client-id': clientId,
+          'access-token': accessToken,
+        }
+      });
+      const data = await response.json();
+      res.json({ success: true, data });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Failed to fetch positions from Dhan API' });
+    }
+  });
+
+  // API Route: Square Off All Positions (Exit All)
+  apiRouter.post('/dhan/squareoff-all', async (req, res) => {
+    try {
+      let { clientId, accessToken } = req.body;
+      const globalSettings = loadGlobalSettings();
+      if (!clientId && globalSettings.dhanCredentials?.clientId) clientId = globalSettings.dhanCredentials.clientId;
+      if (!accessToken && globalSettings.dhanCredentials?.accessToken) accessToken = globalSettings.dhanCredentials.accessToken;
+
+      if (!clientId || !accessToken) {
+        return res.status(400).json({ success: false, error: 'Client ID and Access Token required' });
+      }
+
+      const response = await fetch('https://api.dhan.co/v2/positions', {
+        method: 'DELETE',
+        headers: {
+          'client-id': clientId,
+          'access-token': accessToken,
+        }
+      });
+      const data = await response.json();
+      res.json({ success: true, data });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Failed to square off positions via Dhan API' });
+    }
+  });
+
+  // API Route: Get Trades (Tradebook) from Dhan API
+  apiRouter.post('/dhan/trades', async (req, res) => {
+    try {
+      let { clientId, accessToken } = req.body;
+      const globalSettings = loadGlobalSettings();
+      if (!clientId && globalSettings.dhanCredentials?.clientId) clientId = globalSettings.dhanCredentials.clientId;
+      if (!accessToken && globalSettings.dhanCredentials?.accessToken) accessToken = globalSettings.dhanCredentials.accessToken;
+
+      if (!clientId || !accessToken) {
+        return res.status(400).json({ success: false, error: 'Client ID and Access Token required' });
+      }
+
+      const response = await fetch('https://api.dhan.co/v2/trades', {
+        method: 'GET',
+        headers: {
+          'client-id': clientId,
+          'access-token': accessToken,
+        }
+      });
+      const data = await response.json();
+      res.json({ success: true, data });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Failed to fetch trades from Dhan API' });
+    }
+  });
+
+  // API Route: Get Orders from Dhan API
+  apiRouter.post('/dhan/orders', async (req, res) => {
+    try {
+      let { clientId, accessToken } = req.body;
+      const globalSettings = loadGlobalSettings();
+      if (!clientId && globalSettings.dhanCredentials?.clientId) clientId = globalSettings.dhanCredentials.clientId;
+      if (!accessToken && globalSettings.dhanCredentials?.accessToken) accessToken = globalSettings.dhanCredentials.accessToken;
+
+      if (!clientId || !accessToken) {
+        return res.status(400).json({ success: false, error: 'Client ID and Access Token required' });
+      }
+
+      const response = await fetch('https://api.dhan.co/v2/orders', {
+        method: 'GET',
+        headers: {
+          'client-id': clientId,
+          'access-token': accessToken,
+        }
+      });
+      const data = await response.json();
+      res.json({ success: true, data });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Failed to fetch orders from Dhan API' });
+    }
+  });
+
+  // API Route: Configure P&L Based Exit (POST /v2/pnlExit)
+  apiRouter.post('/dhan/pnl-exit/configure', async (req, res) => {
+    try {
+      let { clientId, accessToken, profitValue, lossValue, productType, enableKillSwitch } = req.body;
+      const globalSettings = loadGlobalSettings();
+      if (!clientId && globalSettings.dhanCredentials?.clientId) clientId = globalSettings.dhanCredentials.clientId;
+      if (!accessToken && globalSettings.dhanCredentials?.accessToken) accessToken = globalSettings.dhanCredentials.accessToken;
+
+      if (!clientId || !accessToken) {
+        return res.status(400).json({ success: false, error: 'Client ID and Access Token required' });
+      }
+
+      const response = await fetch('https://api.dhan.co/v2/pnlExit', {
+        method: 'POST',
+        headers: {
+          'client-id': clientId,
+          'access-token': accessToken,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          dhanClientId: clientId,
+          profitValue: Number(profitValue || 25000),
+          lossValue: Number(lossValue || 15000),
+          productType: productType || ["INTRADAY"],
+          enableKillSwitch: enableKillSwitch !== undefined ? enableKillSwitch : true
+        })
+      });
+      const data = await response.json();
+      res.json({ success: true, data });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Failed to configure P&L exit via Dhan API' });
+    }
+  });
+
+  // API Route: Get P&L Exit Status (GET /v2/pnlExit)
+  apiRouter.post('/dhan/pnl-exit/status', async (req, res) => {
+    try {
+      let { clientId, accessToken } = req.body;
+      const globalSettings = loadGlobalSettings();
+      if (!clientId && globalSettings.dhanCredentials?.clientId) clientId = globalSettings.dhanCredentials.clientId;
+      if (!accessToken && globalSettings.dhanCredentials?.accessToken) accessToken = globalSettings.dhanCredentials.accessToken;
+
+      if (!clientId || !accessToken) {
+        return res.status(400).json({ success: false, error: 'Client ID and Access Token required' });
+      }
+
+      const response = await fetch('https://api.dhan.co/v2/pnlExit', {
+        method: 'GET',
+        headers: {
+          'client-id': clientId,
+          'access-token': accessToken,
+        }
+      });
+      const data = await response.json();
+      res.json({ success: true, data });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Failed to fetch P&L exit status from Dhan API' });
+    }
+  });
+
+  // API Route: Stop P&L Based Exit (DELETE /v2/pnlExit)
+  apiRouter.post('/dhan/pnl-exit/stop', async (req, res) => {
+    try {
+      let { clientId, accessToken } = req.body;
+      const globalSettings = loadGlobalSettings();
+      if (!clientId && globalSettings.dhanCredentials?.clientId) clientId = globalSettings.dhanCredentials.clientId;
+      if (!accessToken && globalSettings.dhanCredentials?.accessToken) accessToken = globalSettings.dhanCredentials.accessToken;
+
+      if (!clientId || !accessToken) {
+        return res.status(400).json({ success: false, error: 'Client ID and Access Token required' });
+      }
+
+      const response = await fetch('https://api.dhan.co/v2/pnlExit', {
+        method: 'DELETE',
+        headers: {
+          'client-id': clientId,
+          'access-token': accessToken,
+        }
+      });
+      const data = await response.json();
+      res.json({ success: true, data });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Failed to stop P&L exit via Dhan API' });
+    }
+  });
+
   // API Route: AI RSI Trend & Intraday Analyst Report
   apiRouter.post('/ai/rsi-analysis', async (req, res) => {
     try {

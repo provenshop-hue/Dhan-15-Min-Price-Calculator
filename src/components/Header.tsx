@@ -16,8 +16,8 @@ interface HeaderProps {
   onFetchAll: () => void;
   onDateChange: (newDate: string) => void;
   onLock?: () => void;
-  activeDashboardTab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'pdh_pdl';
-  onChangeDashboardTab: (tab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'pdh_pdl') => void;
+  activeDashboardTab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'pdh_pdl' | 'killswitch';
+  onChangeDashboardTab: (tab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'pdh_pdl' | 'killswitch') => void;
   // Auto-Fetch Props
   isAutoFetchEnabled?: boolean;
   onToggleAutoFetch?: () => void;
@@ -390,6 +390,15 @@ export const Header: React.FC<HeaderProps> = ({
               }`}
             >
               <span>🛡️ PDH & PDL</span>
+            </button>
+
+            <button
+              onClick={() => onChangeDashboardTab('killswitch')}
+              className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer ${
+                activeDashboardTab === 'killswitch' ? 'bg-rose-600 text-white shadow-md ring-2 ring-rose-400 animate-pulse' : 'bg-rose-50 text-rose-900 border border-rose-200 hover:bg-rose-100'
+              }`}
+            >
+              <span>⚡ Killswitch</span>
             </button>
           </div>
 
