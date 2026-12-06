@@ -1884,21 +1884,22 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       if (activeTab === 'lower_bb_orb_break') {
         const getPriorityScore = (st: StockCalculated) => {
           const sAny = st as any;
-          const open = sAny.openPrice ?? 100;
-          const close = sAny.closePrice ?? open;
-          const high = sAny.highPrice ?? close * 1.008;
-          const low = sAny.lowPrice ?? close * 0.992;
-          const prevClose = sAny.previousClose ?? open * 0.995;
+          const highP = sAny.highPrice;
+          const lowP = sAny.lowPrice;
+          const prevC = sAny.previousClose;
+          const closeP = sAny.closePrice ?? sAny.ltp;
 
-          const pivot = (high + low + prevClose) / 3;
-          const r1 = (2 * pivot) - low;
+          if (!highP || !lowP || !prevC || !closeP) return 0;
+
+          const pivot = (highP + lowP + prevC) / 3;
+          const r1 = (2 * pivot) - lowP;
 
           const firstCandle = sAny.rsiTimeline?.[0];
-          const firstBullish = firstCandle ? (firstCandle.close > firstCandle.open) : (close > open);
-          const rsi = sAny.rsi ?? 50;
+          const firstBullish = firstCandle && firstCandle.close > firstCandle.open;
+          const rsi = sAny.rsi ?? 0;
           const rsiAbove65 = rsi > 65;
-          const crossesR1 = high >= r1 || (sAny.rsiTimeline && sAny.rsiTimeline.some((pt: any) => pt.high >= r1));
-          const closesAboveR1 = close > r1;
+          const crossesR1 = highP >= r1 || (sAny.rsiTimeline && sAny.rsiTimeline.some((pt: any) => pt.high >= r1));
+          const closesAboveR1 = closeP > r1;
 
           const isPriority = Boolean(firstBullish && rsiAbove65 && crossesR1 && closesAboveR1);
 
@@ -2459,23 +2460,25 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                   <div className="flex items-center space-x-2">
                     {stock.hasLowerBbOrbBreak ? (() => {
                       const sAny = stock as any;
-                      const open = sAny.openPrice ?? 100;
-                      const close = sAny.closePrice ?? open;
-                      const high = sAny.highPrice ?? close * 1.008;
-                      const low = sAny.lowPrice ?? close * 0.992;
-                      const prevClose = sAny.previousClose ?? open * 0.995;
+                      const highP = sAny.highPrice;
+                      const lowP = sAny.lowPrice;
+                      const prevC = sAny.previousClose;
+                      const closeP = sAny.closePrice ?? sAny.ltp;
 
-                      const pivot = (high + low + prevClose) / 3;
-                      const r1 = (2 * pivot) - low;
+                      const isPriority = (() => {
+                        if (!highP || !lowP || !prevC || !closeP) return false;
+                        const pivot = (highP + lowP + prevC) / 3;
+                        const r1 = (2 * pivot) - lowP;
 
-                      const firstCandle = sAny.rsiTimeline?.[0];
-                      const firstBullish = firstCandle ? (firstCandle.close > firstCandle.open) : (close > open);
-                      const rsi = sAny.rsi ?? 50;
-                      const rsiAbove65 = rsi > 65;
-                      const crossesR1 = high >= r1 || (sAny.rsiTimeline && sAny.rsiTimeline.some((pt: any) => pt.high >= r1));
-                      const closesAboveR1 = close > r1;
+                        const firstCandle = sAny.rsiTimeline?.[0];
+                        const firstBullish = firstCandle && firstCandle.close > firstCandle.open;
+                        const rsi = sAny.rsi ?? 0;
+                        const rsiAbove65 = rsi > 65;
+                        const crossesR1 = highP >= r1 || (sAny.rsiTimeline && sAny.rsiTimeline.some((pt: any) => pt.high >= r1));
+                        const closesAboveR1 = closeP > r1;
 
-                      const isPriority = Boolean(firstBullish && rsiAbove65 && crossesR1 && closesAboveR1);
+                        return Boolean(firstBullish && rsiAbove65 && crossesR1 && closesAboveR1);
+                      })();
 
                       if (isPriority) {
                         return (
