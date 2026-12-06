@@ -1887,28 +1887,23 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           const open = sAny.openPrice ?? 100;
           const close = sAny.closePrice ?? open;
           const high = sAny.highPrice ?? close * 1.008;
+          const low = sAny.lowPrice ?? close * 0.992;
           const prevClose = sAny.previousClose ?? open * 0.995;
 
-          const prevHighEst = high * 0.995;
+          const pivot = (high + low + prevClose) / 3;
+          const r1 = (2 * pivot) - low;
 
           const firstCandle = sAny.rsiTimeline?.[0];
-          const firstCandleBullish = firstCandle && firstCandle.close > firstCandle.open;
-          const firstCandleClosesAbovePrevHigh = firstCandle && firstCandle.close > prevHighEst;
+          const firstBullish = firstCandle ? (firstCandle.close > firstCandle.open) : (close > open);
+          const rsi = sAny.rsi ?? 50;
+          const rsiAbove65 = rsi > 65;
+          const crossesR1 = high >= r1 || (sAny.rsiTimeline && sAny.rsiTimeline.some((pt: any) => pt.high >= r1));
+          const closesAboveR1 = close > r1;
 
-          const rsi = sAny.rsi ?? 0;
-          const isRsiValid = rsi >= 66 && rsi <= 73;
-          const isBullishCandle = close > open;
-          const isOpenLow = Boolean(sAny.isOpenEqualLow);
+          const isPriority = Boolean(firstBullish && rsiAbove65 && crossesR1 && closesAboveR1);
 
-          const coreMet = Boolean(
-            firstCandleBullish &&
-            firstCandleClosesAbovePrevHigh &&
-            isRsiValid &&
-            isBullishCandle
-          );
-
-          if (!coreMet) return 0;
-          return isOpenLow ? 2 : 1;
+          if (!isPriority) return 0;
+          return sAny.isOpenEqualLow ? 2 : 1;
         };
 
         const scoreA = getPriorityScore(a);
@@ -2467,21 +2462,25 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                       const open = sAny.openPrice ?? 100;
                       const close = sAny.closePrice ?? open;
                       const high = sAny.highPrice ?? close * 1.008;
+                      const low = sAny.lowPrice ?? close * 0.992;
                       const prevClose = sAny.previousClose ?? open * 0.995;
-                      const prevHighEst = high * 0.995;
+
+                      const pivot = (high + low + prevClose) / 3;
+                      const r1 = (2 * pivot) - low;
+
                       const firstCandle = sAny.rsiTimeline?.[0];
-                      const firstCandleBullish = firstCandle && firstCandle.close > firstCandle.open;
-                      const firstCandleClosesAbovePrevHigh = firstCandle && firstCandle.close > prevHighEst;
-                      const rsi = sAny.rsi ?? 0;
-                      const isRsiValid = rsi >= 66 && rsi <= 73;
-                      const isBullishCandle = close > open;
-                      const isOpenLow = Boolean(sAny.isOpenEqualLow);
-                      const isPriority = Boolean(firstCandleBullish && firstCandleClosesAbovePrevHigh && isRsiValid && isBullishCandle);
+                      const firstBullish = firstCandle ? (firstCandle.close > firstCandle.open) : (close > open);
+                      const rsi = sAny.rsi ?? 50;
+                      const rsiAbove65 = rsi > 65;
+                      const crossesR1 = high >= r1 || (sAny.rsiTimeline && sAny.rsiTimeline.some((pt: any) => pt.high >= r1));
+                      const closesAboveR1 = close > r1;
+
+                      const isPriority = Boolean(firstBullish && rsiAbove65 && crossesR1 && closesAboveR1);
 
                       if (isPriority) {
                         return (
                           <span className="bg-amber-400 text-slate-950 text-[10px] px-2.5 py-1 rounded font-black uppercase tracking-wider shadow-md animate-pulse flex items-center gap-1">
-                            ⭐ TOP PRIORITY {isOpenLow ? '(OPEN=LOW)' : ''} (1st Green &gt; PDH, RSI 66-73)
+                            ⭐ TOP PRIORITY {sAny.isOpenEqualLow ? '(OPEN=LOW)' : ''} (1st Bullish, RSI &gt; 65, Crosses &amp; Closes Above R1)
                           </span>
                         );
                       }
