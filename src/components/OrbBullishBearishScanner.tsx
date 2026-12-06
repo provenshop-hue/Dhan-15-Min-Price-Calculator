@@ -1678,22 +1678,26 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       let failedFilterType = 'ORB Breakout Setup';
       let failureReason = '';
       let failureTime = orbBreakTime;
+      let failedConditionsList: string[] = [];
 
       if (hqSignalStatus === 'FAILED BREAKOUT') {
         hasFailedStock = true;
         failedFilterType = isBullishQualified ? 'ORB Bullish Breakout' : 'ORB Bearish Breakdown';
         failureReason = 'Price closed back inside the ORB range (Failed Breakout / Fakeout)';
         failureTime = hqTimestamp || orbBreakTime;
+        failedConditionsList = ['Price closed back inside the Opening Range (ORB High/Low) after initial breakout'];
       } else if (hqFailedConditions && hqFailedConditions.length > 0) {
         hasFailedStock = true;
         failedFilterType = isHighQualityBullish || isHighQualityBearish ? 'High Quality Breakout' : 'ORB Breakout Setup';
         failureReason = hqFailedConditions[0];
         failureTime = hqTimestamp || orbBreakTime;
+        failedConditionsList = hqFailedConditions;
       } else if ((isBullishQualified && close < orbHigh) || (isBearishQualified && close > orbLow)) {
         hasFailedStock = true;
         failedFilterType = isBullishQualified ? 'ORB Bullish Breakout' : 'ORB Bearish Breakdown';
         failureReason = isBullishQualified ? 'Failed to sustain above ORB High (Closed back below resistance)' : 'Failed to sustain below ORB Low (Bounce back above support)';
         failureTime = orbBreakTime;
+        failedConditionsList = [failureReason];
       }
 
       return {
@@ -1802,6 +1806,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         failedFilterType,
         failureReason,
         failureTime: capTimeAtCurrentClock(failureTime),
+        failedConditionsList,
         hasRecentDiscovery,
         discoveryLabel,
         discoveryTime: capTimeAtCurrentClock(discoveryTime),
@@ -2736,7 +2741,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
 
                 {/* ❌ STOCKS THAT FAILED BANNER */}
                 {activeTab === 'failed_stocks' && stock.hasFailedStock && (
-                  <div className="px-4 py-3 bg-gradient-to-r from-rose-950 via-red-950/90 to-rose-950 border-b border-rose-500/60 text-xs font-mono text-rose-200 space-y-1.5">
+                  <div className="px-4 py-3.5 bg-gradient-to-r from-rose-950 via-red-950/95 to-rose-950 border-b border-rose-500/70 text-xs font-mono text-rose-200 space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="font-black flex items-center gap-1.5 text-rose-300">
                         <ShieldAlert className="w-4 h-4 text-rose-400 animate-pulse shrink-0" />
@@ -2746,8 +2751,18 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                         @{stock.failureTime}
                       </strong>
                     </div>
-                    <div className="text-[11px] text-rose-100 font-sans pl-5 border-l-2 border-rose-500/60">
-                      <strong>What went wrong:</strong> {stock.failureReason}
+                    <div className="text-[11px] text-rose-100 font-sans pl-3 border-l-2 border-rose-500/60 space-y-1.5">
+                      <div><strong>Primary Failure Reason:</strong> {stock.failureReason}</div>
+                      {stock.failedConditionsList && stock.failedConditionsList.length > 0 && (
+                        <div className="pt-1">
+                          <div className="font-extrabold text-rose-300 uppercase tracking-wider text-[10px] mb-1">Failed Filter Criteria Checklist:</div>
+                          <ul className="list-disc list-inside space-y-1 text-[11px] text-rose-200 font-mono">
+                            {stock.failedConditionsList.map((cond: string, cIdx: number) => (
+                              <li key={cIdx} className="bg-rose-950/80 px-2 py-1 rounded border border-rose-800/60 text-rose-300">{cond}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}

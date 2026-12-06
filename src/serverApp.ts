@@ -1318,6 +1318,12 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
         }
       });
       const data = await response.json();
+      if (!response.ok || data.status === 'failure') {
+        return res.status(400).json({
+          success: false,
+          error: data.remarks || data.message || data.error || `Dhan API positions error (Status ${response.status})`
+        });
+      }
       res.json({ success: true, data });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message || 'Failed to fetch positions from Dhan API' });
@@ -1344,6 +1350,12 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
         }
       });
       const data = await response.json();
+      if (!response.ok || data.status === 'failure') {
+        return res.status(400).json({
+          success: false,
+          error: data.remarks || data.message || data.error || `Dhan API squareoff error (Status ${response.status})`
+        });
+      }
       res.json({ success: true, data });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message || 'Failed to square off positions via Dhan API' });
@@ -1370,6 +1382,12 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
         }
       });
       const data = await response.json();
+      if (!response.ok || data.status === 'failure') {
+        return res.status(400).json({
+          success: false,
+          error: data.remarks || data.message || data.error || `Dhan API trades error (Status ${response.status})`
+        });
+      }
       res.json({ success: true, data });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message || 'Failed to fetch trades from Dhan API' });
@@ -1396,6 +1414,12 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
         }
       });
       const data = await response.json();
+      if (!response.ok || data.status === 'failure') {
+        return res.status(400).json({
+          success: false,
+          error: data.remarks || data.message || data.error || `Dhan API orders error (Status ${response.status})`
+        });
+      }
       res.json({ success: true, data });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message || 'Failed to fetch orders from Dhan API' });
@@ -1430,6 +1454,12 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
         })
       });
       const data = await response.json();
+      if (!response.ok || data.status === 'failure') {
+        return res.status(400).json({
+          success: false,
+          error: data.remarks || data.message || data.error || 'Dhan HQ API rejected P&L exit configuration. Ensure static IP is whitelisted on your Dhan web profile.'
+        });
+      }
       res.json({ success: true, data });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message || 'Failed to configure P&L exit via Dhan API' });

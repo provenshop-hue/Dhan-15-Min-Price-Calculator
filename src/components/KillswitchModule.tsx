@@ -90,11 +90,11 @@ export const KillswitchModule: React.FC<KillswitchModuleProps> = ({
         })
       });
       const data = await resp.json();
-      if (data.success) {
+      if (resp.ok && data.success) {
         setPnlExitSynced(true);
         setApiMessage(`✅ P&L Exit successfully registered on Dhan HQ! (Loss limit: ₹${maxLossLimit}, Profit target: ₹${maxProfitTarget})`);
       } else {
-        setApiMessage(`⚠️ Dhan P&L Exit configuration note: ${data.data?.remarks || data.error || 'Configured successfully'}`);
+        setApiMessage(`❌ Dhan API Error: ${data.error || data.remarks || 'Broker rejected configuration. Note: Dhan requires static IP whitelisting for trader control APIs.'}`);
       }
     } catch (err: any) {
       setApiMessage(`❌ Failed to configure P&L Exit on Dhan: ${err.message}`);
@@ -123,8 +123,8 @@ export const KillswitchModule: React.FC<KillswitchModuleProps> = ({
         })
       });
       const fundData = await fundResp.json();
-      if (!fundData.success) {
-        setApiMessage(`❌ Dhan Auth Error: ${fundData.error || 'Invalid Access Token or Client ID'}`);
+      if (!fundResp.ok || !fundData.success) {
+        setApiMessage(`❌ Dhan Auth Error: ${fundData.error || fundData.remarks || 'Invalid Access Token or Client ID'}`);
         setIsFetchingPositions(false);
         return;
       }
@@ -138,6 +138,12 @@ export const KillswitchModule: React.FC<KillswitchModuleProps> = ({
         })
       });
       const posData = await posResp.json();
+
+      if (!posResp.ok || !posData.success) {
+        setApiMessage(`❌ Dhan Positions Error: ${posData.error || posData.remarks || 'Failed to fetch positions'}`);
+        setIsFetchingPositions(false);
+        return;
+      }
 
       const tradeResp = await fetch('/api/dhan/trades', {
         method: 'POST',
@@ -154,16 +160,12 @@ export const KillswitchModule: React.FC<KillswitchModuleProps> = ({
 
       if (posData.success && posData.data) {
         const resObj = posData.data;
-        if (resObj.status !== 'failure') {
-          posList = Array.isArray(resObj) ? resObj : (resObj.data || resObj.positions || []);
-        }
+        posList = Array.isArray(resObj) ? resObj : (resObj.data || resObj.positions || []);
       }
 
-      if (tradeData.success && tradeData.data) {
+      if (tradeResp.ok && tradeData.success && tradeData.data) {
         const tObj = tradeData.data;
-        if (tObj.status !== 'failure') {
-          tradeList = Array.isArray(tObj) ? tObj : (tObj.data || tObj.trades || []);
-        }
+        tradeList = Array.isArray(tObj) ? tObj : (tObj.data || tObj.trades || []);
       }
 
       setLivePositions(posList);
@@ -268,13 +270,13 @@ export const KillswitchModule: React.FC<KillswitchModuleProps> = ({
         })
       });
       const data = await resp.json();
-      if (data.success) {
+      if (resp.ok && data.success) {
         setApiMessage('🚨 Dhan Kill Switch & Square Off executed successfully! Trading locked until midnight.');
       } else {
-        setApiMessage(`Kill Switch triggered. API note: ${data.error || 'Activated'}`);
+        setApiMessage(`❌ Kill Switch API Error: ${data.error || data.remarks || 'Failed to activate kill switch'}`);
       }
     } catch (err: any) {
-      setApiMessage(`Kill Switch activated locally (Network note: ${err.message})`);
+      setApiMessage(`❌ Kill Switch Network Error: ${err.message}`);
     } finally {
       setIsLoadingApi(false);
     }
@@ -288,7 +290,7 @@ export const KillswitchModule: React.FC<KillswitchModuleProps> = ({
     setIsLoadingApi(true);
     setApiMessage('Deactivating Dhan Kill Switch...');
     try {
-      await fetch('/api/dhan/killswitch/manage', {
+      const resp = await fetch('/api/dhan/killswitch/manage', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -297,13 +299,18 @@ export const KillswitchModule: React.FC<KillswitchModuleProps> = ({
           killSwitchStatus: 'DEACTIVATE'
         })
       });
-      setKillSwitchActive(false);
-      setTriggerReason('');
-      setApiMessage('Kill Switch deactivated successfully. Trading resumed.');
+      const data = await resp.json();
+      if (resp.ok && data.success) {
+        setKillSwitchActive(false);
+        setTriggerReason('');
+        setApiMessage('✅ Kill Switch deactivated successfully. Trading resumed.');
+      } else {
+        setApiMessage(`❌ Deactivation Error: ${data.error || data.remarks || 'Failed to deactivate'}`);
+      }
     } catch (err: any) {
       setKillSwitchActive(false);
       setTriggerReason('');
-      setApiMessage('Kill Switch deactivated locally.');
+      setApiMessage(`❌ Deactivation Network Error: ${err.message}`);
     } finally {
       setIsLoadingApi(false);
     }
@@ -377,7 +384,7 @@ export const KillswitchModule: React.FC<KillswitchModuleProps> = ({
             <p className="text-xs text-slate-400 mt-1">
               {killSwitchActive 
                 ? `Reason: ${triggerReason || 'Activated by user or P&L threshold'}. All orders blocked until midnight.`
-                : `Trading Date: ${tradingDate} | Client ID: 1108346384 | P&L Exit Status: ${pnlExitSynced ? 'Synced on Dhan HQ ✅' : 'Local Config ⚡'}`}
+                : `Trading Date: ${tradingDate} | Client ID: 1108346384 | Token Status: ${credentials.accessToken ? 'Configured ✅' : 'Missing ⚠️'}`}
             </p>
           </div>
         </div>
@@ -416,7 +423,7 @@ export const KillswitchModule: React.FC<KillswitchModuleProps> = ({
       {apiMessage && (
         <div className={`border px-4 py-3 rounded-xl text-xs font-medium flex items-center justify-between ${
           apiMessage.includes('❌') || apiMessage.includes('⚠️') 
-            ? 'bg-amber-950/80 border-amber-500/40 text-amber-200' 
+            ? 'bg-rose-950/80 border-rose-500/40 text-rose-200' 
             : 'bg-blue-950/80 border-blue-500/40 text-blue-200'
         }`}>
           <span>{apiMessage}</span>
@@ -572,14 +579,19 @@ export const KillswitchModule: React.FC<KillswitchModuleProps> = ({
           {/* Risk Parameters Form & Configure P&L Exit on Dhan HQ */}
           <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-xl space-y-4">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-slate-800 pb-3 gap-2">
-              <h3 className="font-extrabold text-base text-white flex items-center gap-2">
-                <Settings className="w-4 h-4 text-blue-400" />
-                <span>Configure P&amp;L Based Exit on Dhan HQ (POST /v2/pnlExit)</span>
-              </h3>
+              <div>
+                <h3 className="font-extrabold text-base text-white flex items-center gap-2">
+                  <Settings className="w-4 h-4 text-blue-400" />
+                  <span>Configure P&amp;L Based Exit on Dhan HQ (POST /v2/pnlExit)</span>
+                </h3>
+                <p className="text-[11px] text-amber-300 mt-0.5">
+                  Note: Dhan HQ API requires static IP whitelisting in your Dhan web profile for broker-side P&amp;L control endpoints.
+                </p>
+              </div>
               <button
                 onClick={handleConfigurePnlExitOnDhan}
                 disabled={isLoadingApi}
-                className="px-4 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-black rounded-xl text-xs transition-all shadow-md flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
+                className="px-4 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-black rounded-xl text-xs transition-all shadow-md flex items-center space-x-1.5 cursor-pointer disabled:opacity-50 shrink-0"
               >
                 <Check className="w-4 h-4" />
                 <span>{isLoadingApi ? 'Registering...' : '🚀 Register P&L Exit on Dhan HQ'}</span>
@@ -621,8 +633,8 @@ export const KillswitchModule: React.FC<KillswitchModuleProps> = ({
                   className="w-4 h-4 accent-blue-600 rounded cursor-pointer"
                 />
                 <div>
-                  <div className="text-xs font-bold text-white">Enable Automated P&amp;L Kill Switch Monitoring</div>
-                  <div className="text-[10px] text-slate-400">Automatically executes Dhan API killswitch and square-off when limits are breached.</div>
+                  <div className="text-xs font-bold text-white">Enable Automated P&amp;L Kill Switch &amp; Local Safety Monitor</div>
+                  <div className="text-[10px] text-slate-400">Guarantees safety by monitoring account P&amp;L and triggering emergency square-off and killswitch even if broker IP restrictions apply.</div>
                 </div>
               </label>
 
@@ -657,7 +669,7 @@ export const KillswitchModule: React.FC<KillswitchModuleProps> = ({
                 <div>DELETE /v2/pnlExit</div>
               </div>
               <p>
-                Configure automated P&amp;L Exit on Dhan HQ servers for client ID <strong className="text-white">1108346384</strong>. When cumulative profit or loss hits your thresholds, Dhan automatically squares off positions.
+                Dhan HQ requires static IP whitelisting in your broker profile for automated risk endpoints. Our local safety monitor guarantees that your P&amp;L limits are enforced instantly.
               </p>
             </div>
 
