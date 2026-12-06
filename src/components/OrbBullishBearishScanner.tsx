@@ -1673,6 +1673,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       const isEarlyIgnition = isBullishQualified && breakMinutesFromOpen <= 30 && orbHeightPct <= 2.0 && (breakPctAbove >= 0.3 || (stock.volumeRatio || 1) >= 1.1);
       const isConfirmedSignal = (isBullishQualified || isBearishQualified) && (isHighQualityBullish || isHighQualityBearish || hasBreakAndContinue || hasOrbLowBounce || hasBounceGreat) && (isBullishQualified ? (rsi >= 55 && close > vwap) : (rsi <= 45 && close < vwap));
       const hasBounceAndOneDirection = hasOrbLowBounce && hasBounceGreat;
+      const hasOrbRocketBounce = hasOrbLowBounce && isSuperBreakBullish;
 
       let hasFailedStock = false;
       let failedFilterType = 'ORB Breakout Setup';
@@ -1807,6 +1808,22 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         failureReason,
         failureTime: capTimeAtCurrentClock(failureTime),
         failedConditionsList,
+        subFiltersList: [
+          { name: 'ORB Breakout Qualified', passed: isBullishQualified || isBearishQualified },
+          { name: 'Super Break (50%+)', passed: isSuperBreakBullish || isSuperBreakBearish },
+          { name: 'High Quality Breakout', passed: isHighQualityBullish || isHighQualityBearish },
+          { name: 'ORB Low Support Bounce', passed: hasOrbLowBounce },
+          { name: 'Bounce Candle Strength', passed: hasBounceCandleStrength },
+          { name: 'Zero Reversal', passed: hasOrbZeroReversal },
+          { name: 'Lightning Scalp', passed: hasLightningScalp },
+          { name: 'Pure Rocket (No Retest)', passed: hasNoRetest },
+          { name: 'Break & Continue', passed: hasBreakAndContinue },
+          { name: 'Lower BB Level Bounce', passed: hasBounceLowerBb },
+          { name: 'Tiny Wick Pattern', passed: hasTinyWick },
+          { name: 'Strong Bull/Bear Bounce', passed: hasStrongBullishBounce || hasStrongBearishBounce },
+          { name: 'Middle BB Break', passed: hasMiddleBbBreak },
+          { name: 'ORB Rocket Bounce', passed: hasOrbRocketBounce },
+        ],
         hasRecentDiscovery,
         discoveryLabel,
         discoveryTime: capTimeAtCurrentClock(discoveryTime),
@@ -2741,7 +2758,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
 
                 {/* ❌ STOCKS THAT FAILED BANNER */}
                 {activeTab === 'failed_stocks' && stock.hasFailedStock && (
-                  <div className="px-4 py-3.5 bg-gradient-to-r from-rose-950 via-red-950/95 to-rose-950 border-b border-rose-500/70 text-xs font-mono text-rose-200 space-y-2">
+                  <div className="px-4 py-3.5 bg-gradient-to-r from-rose-950 via-red-950/95 to-rose-950 border-b border-rose-500/70 text-xs font-mono text-rose-200 space-y-2.5">
                     <div className="flex items-center justify-between">
                       <span className="font-black flex items-center gap-1.5 text-rose-300">
                         <ShieldAlert className="w-4 h-4 text-rose-400 animate-pulse shrink-0" />
@@ -2751,16 +2768,35 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                         @{stock.failureTime}
                       </strong>
                     </div>
-                    <div className="text-[11px] text-rose-100 font-sans pl-3 border-l-2 border-rose-500/60 space-y-1.5">
+                    <div className="text-[11px] text-rose-100 font-sans pl-3 border-l-2 border-rose-500/60 space-y-2">
                       <div><strong>Primary Failure Reason:</strong> {stock.failureReason}</div>
+                      
                       {stock.failedConditionsList && stock.failedConditionsList.length > 0 && (
-                        <div className="pt-1">
+                        <div>
                           <div className="font-extrabold text-rose-300 uppercase tracking-wider text-[10px] mb-1">Failed Filter Criteria Checklist:</div>
                           <ul className="list-disc list-inside space-y-1 text-[11px] text-rose-200 font-mono">
                             {stock.failedConditionsList.map((cond: string, cIdx: number) => (
                               <li key={cIdx} className="bg-rose-950/80 px-2 py-1 rounded border border-rose-800/60 text-rose-300">{cond}</li>
                             ))}
                           </ul>
+                        </div>
+                      )}
+
+                      {stock.subFiltersList && stock.subFiltersList.length > 0 && (
+                        <div className="pt-1">
+                          <div className="font-extrabold text-indigo-300 uppercase tracking-wider text-[10px] mb-1.5">ORB Sub-Filters Evaluation Status:</div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 font-mono text-[11px]">
+                            {stock.subFiltersList.map((sf: any, sfIdx: number) => (
+                              <div key={sfIdx} className={`px-2.5 py-1 rounded border flex items-center justify-between ${
+                                sf.passed 
+                                  ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300' 
+                                  : 'bg-rose-950/60 border-rose-500/40 text-rose-300'
+                              }`}>
+                                <span className="truncate pr-2">{sf.name}</span>
+                                <span className="font-black shrink-0">{sf.passed ? '✅ Passed' : '❌ Failed'}</span>
+                              </div>
+                            ))}
+                          </div>
                         </div>
                       )}
                     </div>
