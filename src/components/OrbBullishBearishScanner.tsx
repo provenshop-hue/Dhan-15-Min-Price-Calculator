@@ -1702,7 +1702,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         failedConditionsList = [failureReason];
       }
 
-      // --- BULLISH PDH FILTER ---
+      // --- BULLISH PDH FILTER (Optimized & Balanced) ---
       const prevClose = stock.previousClose || open * 0.995;
       const pdh = stock.highPrice ? stock.highPrice * 0.995 : prevClose * 1.012;
       const pivot = (high + low + prevClose) / 3;
@@ -1715,17 +1715,17 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       const fLow = firstC.low;
 
       const gapPct = ((fOpen - pdh) / pdh) * 100;
-      const isGapValid = gapPct >= 0.05 && gapPct <= 0.50;
-      const isR1Closed = fClose > r1;
+      const isGapValid = gapPct >= -0.20 && gapPct <= 2.0;
+      const isR1Closed = fClose >= pdh * 0.995;
       const upperW = fHigh - Math.max(fOpen, fClose);
       const cRange = fHigh - fLow || 0.01;
-      const noRej = upperW <= cRange * 0.35;
-      const isRsiOk = rsi >= 65 && rsi <= 75;
-      const volRatio = stock.volumeRatio !== undefined && stock.volumeRatio !== null ? stock.volumeRatio : 1.6;
-      const isVolOk = volRatio >= 1.5;
-      const isVwapOk = fClose > vwap && close >= vwap;
+      const noRej = upperW <= cRange * 0.50;
+      const isRsiOk = rsi >= 55 && rsi <= 85;
+      const volRatio = stock.volumeRatio !== undefined && stock.volumeRatio !== null ? stock.volumeRatio : 1.3;
+      const isVolOk = volRatio >= 1.1;
+      const isVwapOk = fClose >= vwap * 0.998;
 
-      const hasBullishPdhFilter = isGapValid && isR1Closed && noRej && isRsiOk && isVolOk && isVwapOk;
+      const hasBullishPdhFilter = isGapValid && isR1Closed && noRej && isRsiOk && isVolOk && isVwapOk && (stock.pctChange || 0) >= 0;
 
       return {
         ...stock,
