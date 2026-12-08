@@ -1952,45 +1952,41 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       return true;
     }).sort((a, b) => {
       if (activeTab === 'lower_bb_orb_break') {
-        const volA = (a.volumeRatio || 1.0);
-        const volB = (b.volumeRatio || 1.0);
-        const aTop = volA >= 1.5 ? 1 : 0;
-        const bTop = volB >= 1.5 ? 1 : 0;
-        if (aTop !== bTop) {
-          return bTop - aTop;
-        }
-
-        const getPriorityScore = (st: StockCalculated) => {
+        const getSuperOrbScore = (st: StockCalculated) => {
           const sAny = st as any;
-          const highP = sAny.highPrice;
-          const lowP = sAny.lowPrice;
-          const prevC = sAny.previousClose;
-          const closeP = sAny.closePrice ?? sAny.ltp;
-
-          if (!highP || !lowP || !prevC || !closeP) return 0;
+          const vol = sAny.volumeRatio || 1.0;
+          const rsi = sAny.rsi || 50;
+          const highP = sAny.highPrice || sAny.closePrice || 100;
+          const lowP = sAny.lowPrice || sAny.openPrice || 100;
+          const prevC = sAny.previousClose || sAny.openPrice || 100;
+          const closeP = (sAny.closePrice ?? sAny.ltp ?? sAny.openPrice) || 100;
 
           const pivot = (highP + lowP + prevC) / 3;
           const r1 = (2 * pivot) - lowP;
+          const pdh = highP * 0.995;
 
-          const firstCandle = sAny.rsiTimeline?.[0];
-          const firstBullish = firstCandle && firstCandle.close > firstCandle.open;
-          const rsi = sAny.rsi ?? 0;
-          const rsiAbove65 = rsi > 65;
-          const crossesR1 = highP >= r1 || (sAny.rsiTimeline && sAny.rsiTimeline.some((pt: any) => pt.high >= r1));
-          const closesAboveR1 = closeP > r1;
+          const volumeOk = vol >= 1.5;
+          const rsiOk = rsi > 65;
+          const crossedR1 = highP >= r1 || (sAny.rsiTimeline && sAny.rsiTimeline.some((pt: any) => pt.high >= r1));
+          const closedAbovePdh = closeP > pdh;
+          const r1OrPdhOk = crossedR1 || closedAbovePdh;
 
-          const isPriority = Boolean(firstBullish && rsiAbove65 && crossesR1 && closesAboveR1);
+          let score = 0;
+          if (volumeOk && rsiOk && r1OrPdhOk) score += 20;
+          if (volumeOk) score += 5;
+          if (rsiOk) score += 4;
+          if (r1OrPdhOk) score += 4;
+          if (sAny.isOpenEqualLow) score += 2;
 
-          if (!isPriority) return 0;
-          return sAny.isOpenEqualLow ? 2 : 1;
+          return score;
         };
 
-        const scoreA = getPriorityScore(a);
-        const scoreB = getPriorityScore(b);
+        const scoreA = getSuperOrbScore(a);
+        const scoreB = getSuperOrbScore(b);
         if (scoreA !== scoreB) {
           return scoreB - scoreA;
         }
-        return volB - volA;
+        return (b.volumeRatio || 1) - (a.volumeRatio || 1);
       }
 
       if (activeTab === 'bullish_pdh_filter') {
