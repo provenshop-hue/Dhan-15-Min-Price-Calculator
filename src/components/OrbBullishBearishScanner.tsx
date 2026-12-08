@@ -1956,16 +1956,26 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           const sAny = st as any;
           const vol = sAny.volumeRatio || 1.0;
           const rsi = sAny.rsi || 50;
+          const highP = sAny.highPrice || sAny.closePrice || 100;
+          const lowP = sAny.lowPrice || sAny.openPrice || 100;
+          const prevC = sAny.previousClose || sAny.openPrice || 100;
+
+          const pivot = (highP + lowP + prevC) / 3;
+          const r1 = (2 * pivot) - lowP;
+          const crossesR1 = highP >= r1 || (sAny.rsiTimeline && sAny.rsiTimeline.some((pt: any) => pt.high >= r1));
 
           const volumeOk = vol >= 1.5;
           const rsi68Ok = rsi >= 68;
+          const isOpenLow = Boolean(sAny.isOpenEqualLow);
 
           let score = 0;
-          if (volumeOk && rsi68Ok) score += 50;
+          if (volumeOk && rsi68Ok) score += 100; // Top 3
+          if (crossesR1 && isOpenLow) score += 60; // Top 6
           if (rsi68Ok) score += 20;
           if (volumeOk) score += 15;
+          if (crossesR1) score += 10;
+          if (isOpenLow) score += 10;
           if (rsi >= 65) score += 5;
-          if (sAny.isOpenEqualLow) score += 2;
 
           return score;
         };
