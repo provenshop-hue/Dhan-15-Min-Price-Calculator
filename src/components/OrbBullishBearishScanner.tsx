@@ -1017,10 +1017,12 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         const stdDev = Math.abs(high - low) / 3.5 || (close * 0.015);
         const lowerBand = middleBand - (2 * stdDev);
 
-        const isBullishOpening = firstCandle.close >= firstCandle.open * 0.998;
+        const isStrictlyBullishOpening = firstCandle.close > firstCandle.open;
+        const volumeRatio = stock.volumeRatio !== undefined && stock.volumeRatio !== null ? stock.volumeRatio : 1.5;
+        const goodVolume = volumeRatio >= 1.5;
         const openingWickTouchesLowerBb = firstCandle.low <= lowerBand * 1.025 && firstCandle.low >= lowerBand * 0.950;
         const orbLowInLowerHalf = orbLow <= middleBand;
-        const openingRsiOk = firstCandle.rsi >= 63;
+        const openingRsiOk = firstCandle.rsi >= 65;
 
         let breakoutIdx = -1;
         for (let i = 0; i < stock.rsiTimeline.length; i++) {
@@ -1031,7 +1033,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           }
         }
 
-        if (breakoutIdx !== -1 && isBullishOpening && openingWickTouchesLowerBb && orbLowInLowerHalf && openingRsiOk) {
+        if (breakoutIdx !== -1 && isStrictlyBullishOpening && goodVolume && openingWickTouchesLowerBb && orbLowInLowerHalf && openingRsiOk) {
           hasLowerBbOrbBreak = true;
           lowerBbOrbBreakTime = stock.rsiTimeline[breakoutIdx].timeStr;
           lowerBbOpeningRsi = Math.round(firstCandle.rsi * 10) / 10;
