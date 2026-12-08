@@ -1952,6 +1952,14 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       return true;
     }).sort((a, b) => {
       if (activeTab === 'lower_bb_orb_break') {
+        const volA = (a.volumeRatio || 1.0);
+        const volB = (b.volumeRatio || 1.0);
+        const aTop = volA >= 1.5 ? 1 : 0;
+        const bTop = volB >= 1.5 ? 1 : 0;
+        if (aTop !== bTop) {
+          return bTop - aTop;
+        }
+
         const getPriorityScore = (st: StockCalculated) => {
           const sAny = st as any;
           const highP = sAny.highPrice;
@@ -1982,6 +1990,18 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         if (scoreA !== scoreB) {
           return scoreB - scoreA;
         }
+        return volB - volA;
+      }
+
+      if (activeTab === 'bullish_pdh_filter') {
+        const volA = (a.volumeRatio || 1.0);
+        const volB = (b.volumeRatio || 1.0);
+        const aTop = volA >= 1.5 ? 1 : 0;
+        const bTop = volB >= 1.5 ? 1 : 0;
+        if (aTop !== bTop) {
+          return bTop - aTop;
+        }
+        return volB - volA;
       }
 
       if (activeTab === 'recent_discovery') {
@@ -2569,37 +2589,9 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                 {/* Card Header Top: #1 Crown / Super Break / 25%+ Purple Badge */}
                 <div className="px-4 py-2 flex items-center justify-between border-b bg-slate-950 border-slate-800 text-slate-300">
                   <div className="flex items-center space-x-2">
-                    {stock.hasLowerBbOrbBreak ? (() => {
-                      const sAny = stock as any;
-                      const highP = sAny.highPrice;
-                      const lowP = sAny.lowPrice;
-                      const prevC = sAny.previousClose;
-                      const closeP = sAny.closePrice ?? sAny.ltp;
-
-                      const isPriority = (() => {
-                        if (!highP || !lowP || !prevC || !closeP) return false;
-                        const pivot = (highP + lowP + prevC) / 3;
-                        const r1 = (2 * pivot) - lowP;
-
-                        const firstCandle = sAny.rsiTimeline?.[0];
-                        const firstBullish = firstCandle && firstCandle.close > firstCandle.open;
-                        const rsi = sAny.rsi ?? 0;
-                        const rsiAbove65 = rsi > 65;
-                        const crossesR1 = highP >= r1 || (sAny.rsiTimeline && sAny.rsiTimeline.some((pt: any) => pt.high >= r1));
-                        const closesAboveR1 = closeP > r1;
-
-                        return Boolean(firstBullish && rsiAbove65 && crossesR1 && closesAboveR1);
-                      })();
-
-                      if (isPriority) {
-                        return (
-                          <span className="bg-amber-400 text-slate-950 text-[10px] px-2.5 py-1 rounded font-black uppercase tracking-wider shadow-md animate-pulse flex items-center gap-1">
-                            ⭐ TOP PRIORITY {sAny.isOpenEqualLow ? '(OPEN=LOW)' : ''} (1st Bullish, RSI &gt; 65, Crosses &amp; Closes Above R1)
-                          </span>
-                        );
-                      }
-                      return <span className="bg-amber-600/30 text-amber-300 text-[10px] px-2 py-1 rounded font-bold">🚀 Super ORB Break</span>;
-                    })() : activeTab === 'orb_low_bounce' || stock.hasOrbLowBounce ? (
+                    {stock.hasLowerBbOrbBreak ? (
+                      <span className="bg-amber-600/30 text-amber-300 text-[10px] px-2 py-1 rounded font-bold">🚀 Super ORB Break</span>
+                    ) : activeTab === 'orb_low_bounce' || stock.hasOrbLowBounce ? (
                       <span className={`text-[10px] px-2.5 py-1 rounded font-black uppercase tracking-wider ${
                         stock.orbBounceType === 'BULLISH_SUPPORT_BOUNCE' 
                           ? 'bg-emerald-500 text-slate-950 flex items-center gap-1 shadow-md animate-pulse' 
