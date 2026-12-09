@@ -1451,6 +1451,10 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                 if (isBull && bouncePt.close < retestLow * 0.998) break;
                 if (!isBull && bouncePt.close > retestHigh * 1.002) break;
 
+                // Only allow bounce and cross price candles that close on or before 12:30 PM (750 mins)
+                const bounceCloseMins = parseTimeToMinutes(bouncePt.timeStr) + 15;
+                if (bounceCloseMins > 12 * 60 + 30) break;
+
                 // Bounce candle must cross the price of the retest candle and close before showing in list
                 const isBounceClosed = isTimelineCandleClosed(m);
                 const closingHigher = isBounceClosed && (isBull 
@@ -1715,7 +1719,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       const isFullyBullish = isBullishQualified && rsi >= 60 && close > vwap && close >= ema9 && (stock.pctChange || 0) >= 1.2 && breakPctAbove >= 1.2 && (stock.volumeRatio || 1) >= 1.15;
       const isEarlyIgnition = isBullishQualified && breakMinutesFromOpen <= 30 && orbHeightPct <= 2.0 && (breakPctAbove >= 0.3 || (stock.volumeRatio || 1) >= 1.1);
       const isConfirmedSignal = (isBullishQualified || isBearishQualified) && (isHighQualityBullish || isHighQualityBearish || hasBreakAndContinue || hasOrbLowBounce || hasBounceGreat) && (isBullishQualified ? (rsi >= 55 && close > vwap) : (rsi <= 45 && close < vwap));
-      const hasBounceAndOneDirection = hasOrbLowBounce && hasBounceGreat;
+      const hasBounceAndOneDirection = hasOrbLowBounce && hasBounceGreat && (parseTimeToMinutes(orbLowBounceTime) + 15 <= 12 * 60 + 30);
       const hasOrbRocketBounce = hasOrbLowBounce && isSuperBreakBullish;
 
       let hasFailedStock = false;
