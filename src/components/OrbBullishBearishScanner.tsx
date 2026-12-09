@@ -570,6 +570,18 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         }
       }
 
+      const isTimelineCandleClosed = (idx: number): boolean => {
+        if (!stock.rsiTimeline || idx < 0 || idx >= stock.rsiTimeline.length) return false;
+        if (idx < stock.rsiTimeline.length - 1) return true;
+        const nowIst = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+        const todayIstStr = `${nowIst.getFullYear()}-${String(nowIst.getMonth() + 1).padStart(2, '0')}-${String(nowIst.getDate()).padStart(2, '0')}`;
+        const currentIstMins = nowIst.getHours() * 60 + nowIst.getMinutes();
+        if (stock.fetchedDate && stock.fetchedDate !== todayIstStr) return true;
+        if (currentIstMins >= 15 * 60 + 30 || currentIstMins < 9 * 60 + 15) return true;
+        const candleStartMins = parseTimeToMinutes(stock.rsiTimeline[idx].timeStr);
+        return currentIstMins >= candleStartMins + 15;
+      };
+
       let hasOrbLowBounce = false;
       let orbLowBounceTime = '-';
       let orbBounceType = 'BULLISH_SUPPORT_BOUNCE';
@@ -594,54 +606,67 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           }
         }
 
-        if (breakoutIdx !== -1 && breakoutIdx < stock.rsiTimeline.length - 2) {
+        if (breakoutIdx !== -1 && breakoutIdx < stock.rsiTimeline.length - 1) {
           for (let i = breakoutIdx + 1; i <= Math.min(breakoutIdx + 5, stock.rsiTimeline.length - 2); i++) {
             const pt = stock.rsiTimeline[i];
+            const retestHigh = pt.high !== undefined ? pt.high : pt.close;
+            const retestLow = pt.low !== undefined ? pt.low : pt.close;
             
             // Condition 2: Subsequent candle must touch or close to the ORB line
             const testLine = isBullBreak ? orbLow : orbHigh;
-            const touchesOrbLine = (pt.low <= testLine * 1.012 && pt.low >= testLine * 0.985) || 
-                                   (pt.high >= testLine * 0.988 && pt.high <= testLine * 1.015) ||
+            const touchesOrbLine = (retestLow <= testLine * 1.012 && retestLow >= testLine * 0.985) || 
+                                   (retestHigh >= testLine * 0.988 && retestHigh <= testLine * 1.015) ||
                                    (Math.abs(pt.close - testLine) / testLine <= 0.008);
 
             if (touchesOrbLine) {
-              const nextPt = stock.rsiTimeline[i + 1];
-              
-              // Condition 3: Bounce in the direction where ORB is broken
-              const validBounce = isBullBreak 
-                ? (nextPt.close > pt.close && nextPt.close >= testLine * 1.002) 
-                : (nextPt.close < pt.close && nextPt.close <= testLine * 0.998);
+              for (let m = i + 1; m < stock.rsiTimeline.length; m++) {
+                const bouncePt = stock.rsiTimeline[m];
+                const bounceOpen = bouncePt.open !== undefined ? bouncePt.open : bouncePt.close;
+                const bouncePtHigh = bouncePt.high !== undefined ? bouncePt.high : Math.max(bounceOpen, bouncePt.close);
+                const bouncePtLow = bouncePt.low !== undefined ? bouncePt.low : Math.min(bounceOpen, bouncePt.close);
 
-              if (validBounce) {
-                // Condition 4: Price move above the bounce candle (for bull break) or below (for bear break)
-                let priceMovedInDirection = true;
-                const bounceHigh = Math.max(pt.high || pt.close, nextPt.high || nextPt.close);
-                const bounceLow = Math.min(pt.low || pt.close, nextPt.low || nextPt.close);
+                // Stop searching this retest if price invalidated before bouncing
+                if (isBullBreak && bouncePt.close < retestLow * 0.998) break;
+                if (!isBullBreak && bouncePt.close > retestHigh * 1.002) break;
 
-                for (let k = i + 2; k < stock.rsiTimeline.length; k++) {
-                  const checkPt = stock.rsiTimeline[k];
-                  if (isBullBreak && checkPt.close < bounceLow * 0.998) {
-                    priceMovedInDirection = false;
+                // Condition 3: Bounce candle must cross the retest candle's price AND close
+                const isBounceClosed = isTimelineCandleClosed(m);
+                const validBounce = isBounceClosed && (isBullBreak 
+                  ? (bouncePtHigh > retestHigh && bouncePt.close > retestHigh && bouncePt.close > bounceOpen && bouncePt.close >= testLine * 1.002) 
+                  : (bouncePtLow < retestLow && bouncePt.close < retestLow && bouncePt.close < bounceOpen && bouncePt.close <= testLine * 0.998));
+
+                if (validBounce) {
+                  // Condition 4: Price move above the bounce candle (for bull break) or below (for bear break)
+                  let priceMovedInDirection = true;
+                  const bounceHigh = Math.max(retestHigh, bouncePtHigh);
+                  const bounceLow = Math.min(retestLow, bouncePtLow);
+
+                  for (let k = m + 1; k < stock.rsiTimeline.length; k++) {
+                    const checkPt = stock.rsiTimeline[k];
+                    if (isBullBreak && checkPt.close < bounceLow * 0.998) {
+                      priceMovedInDirection = false;
+                      break;
+                    }
+                    if (!isBullBreak && checkPt.close > bounceHigh * 1.002) {
+                      priceMovedInDirection = false;
+                      break;
+                    }
+                  }
+
+                  if (priceMovedInDirection) {
+                    const endPt = stock.rsiTimeline[stock.rsiTimeline.length - 1];
+                    const expansionPct = Math.round(((Math.abs(endPt.close - bouncePt.close)) / bouncePt.close) * 100 * 100) / 100;
+
+                    hasOrbLowBounce = true;
+                    orbLowBounceTime = bouncePt.timeStr;
+                    orbBounceType = isBullBreak ? 'BULLISH_SUPPORT_BOUNCE' : 'BEARISH_SUPPORT_BOUNCE';
+                    rallyExpansionPct = Math.max(0.5, expansionPct);
+                    bouncePowerScore = Math.min(100, Math.round(85 + rallyExpansionPct * 10));
                     break;
                   }
-                  if (!isBullBreak && checkPt.close > bounceHigh * 1.002) {
-                    priceMovedInDirection = false;
-                    break;
-                  }
-                }
-
-                if (priceMovedInDirection) {
-                  const endPt = stock.rsiTimeline[stock.rsiTimeline.length - 1];
-                  const expansionPct = Math.round(((Math.abs(endPt.close - nextPt.close)) / nextPt.close) * 100 * 100) / 100;
-
-                  hasOrbLowBounce = true;
-                  orbLowBounceTime = nextPt.timeStr;
-                  orbBounceType = isBullBreak ? 'BULLISH_SUPPORT_BOUNCE' : 'BEARISH_SUPPORT_BOUNCE';
-                  rallyExpansionPct = Math.max(0.5, expansionPct);
-                  bouncePowerScore = Math.min(100, Math.round(85 + rallyExpansionPct * 10));
-                  break;
                 }
               }
+              if (hasOrbLowBounce) break;
             }
           }
         }
@@ -1389,7 +1414,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       let hasBounceGreat = false;
       let bounceGreatTime = '-';
 
-      if (stock.rsiTimeline && stock.rsiTimeline.length > 3) {
+      if (stock.rsiTimeline && stock.rsiTimeline.length > 2) {
         let breakoutIdx = -1;
         let isBull = false;
 
@@ -1409,34 +1434,49 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         if (breakoutIdx !== -1 && breakoutIdx < stock.rsiTimeline.length - 2) {
           for (let i = breakoutIdx + 1; i <= Math.min(breakoutIdx + 3, stock.rsiTimeline.length - 2); i++) {
             const pt = stock.rsiTimeline[i];
+            const retestHigh = pt.high !== undefined ? pt.high : pt.close;
+            const retestLow = pt.low !== undefined ? pt.low : pt.close;
             const isRetest = isBull 
-              ? (pt.low <= orbHigh * 1.006 && pt.low >= orbHigh * 0.990)
-              : (pt.high >= orbLow * 0.994 && pt.high <= orbLow * 1.010);
+              ? (retestLow <= orbHigh * 1.006 && retestLow >= orbHigh * 0.990)
+              : (retestHigh >= orbLow * 0.994 && retestHigh <= orbLow * 1.010);
 
             if (isRetest) {
-              const nextPt = stock.rsiTimeline[i + 1];
-              const closingHigher = isBull 
-                ? (nextPt.close > pt.close && nextPt.close > nextPt.open && nextPt.close >= orbHigh)
-                : (nextPt.close < pt.close && nextPt.close < nextPt.open && nextPt.close <= orbLow);
+              for (let m = i + 1; m < stock.rsiTimeline.length; m++) {
+                const bouncePt = stock.rsiTimeline[m];
+                const bounceOpen = bouncePt.open !== undefined ? bouncePt.open : bouncePt.close;
+                const bounceHigh = bouncePt.high !== undefined ? bouncePt.high : Math.max(bounceOpen, bouncePt.close);
+                const bounceLow = bouncePt.low !== undefined ? bouncePt.low : Math.min(bounceOpen, bouncePt.close);
 
-              if (closingHigher) {
-                let steadyMomentum = true;
-                for (let k = i + 2; k < stock.rsiTimeline.length; k++) {
-                  if (isBull && stock.rsiTimeline[k].close < pt.low * 0.998) {
-                    steadyMomentum = false;
-                    break;
-                  } else if (!isBull && stock.rsiTimeline[k].close > pt.high * 1.002) {
-                    steadyMomentum = false;
+                // Stop searching this retest if price invalidated before bouncing
+                if (isBull && bouncePt.close < retestLow * 0.998) break;
+                if (!isBull && bouncePt.close > retestHigh * 1.002) break;
+
+                // Bounce candle must cross the price of the retest candle and close before showing in list
+                const isBounceClosed = isTimelineCandleClosed(m);
+                const closingHigher = isBounceClosed && (isBull 
+                  ? (bounceHigh > retestHigh && bouncePt.close > retestHigh && bouncePt.close > bounceOpen && bouncePt.close >= orbHigh)
+                  : (bounceLow < retestLow && bouncePt.close < retestLow && bouncePt.close < bounceOpen && bouncePt.close <= orbLow));
+
+                if (closingHigher) {
+                  let steadyMomentum = true;
+                  for (let k = m + 1; k < stock.rsiTimeline.length; k++) {
+                    if (isBull && stock.rsiTimeline[k].close < retestLow * 0.998) {
+                      steadyMomentum = false;
+                      break;
+                    } else if (!isBull && stock.rsiTimeline[k].close > retestHigh * 1.002) {
+                      steadyMomentum = false;
+                      break;
+                    }
+                  }
+
+                  if (steadyMomentum) {
+                    hasBounceGreat = true;
+                    bounceGreatTime = bouncePt.timeStr;
                     break;
                   }
                 }
-
-                if (steadyMomentum) {
-                  hasBounceGreat = true;
-                  bounceGreatTime = nextPt.timeStr;
-                  break;
-                }
               }
+              if (hasBounceGreat) break;
             }
           }
         }

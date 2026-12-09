@@ -16,8 +16,8 @@ interface HeaderProps {
   onFetchAll: () => void;
   onDateChange: (newDate: string) => void;
   onLock?: () => void;
-  activeDashboardTab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'pdh_pdl' | 'killswitch' | 'vwap_bull_bear';
-  onChangeDashboardTab: (tab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'pdh_pdl' | 'killswitch' | 'vwap_bull_bear') => void;
+  activeDashboardTab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'pdh_pdl' | 'killswitch';
+  onChangeDashboardTab: (tab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'pdh_pdl' | 'killswitch') => void;
   // Auto-Fetch Props
   isAutoFetchEnabled?: boolean;
   onToggleAutoFetch?: () => void;
@@ -392,15 +392,7 @@ export const Header: React.FC<HeaderProps> = ({
               <span>🛡️ PDH & PDL</span>
             </button>
 
-            <button
-              onClick={() => onChangeDashboardTab('vwap_bull_bear')}
-              className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                activeDashboardTab === 'vwap_bull_bear' ? 'bg-indigo-700 text-white shadow-xs' : 'text-slate-700 hover:bg-indigo-50'
-              }`}
-            >
-              <Target className="w-3.5 h-3.5 text-yellow-300" />
-              <span>📈 VWAP Bull Bear</span>
-            </button>
+
 
             <button
               onClick={() => onChangeDashboardTab('killswitch')}

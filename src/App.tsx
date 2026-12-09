@@ -34,7 +34,6 @@ import { FollowedStocksDashboard } from './components/FollowedStocksDashboard';
 import { SuperTrendColorChangeModule } from './components/SuperTrendColorChangeModule';
 import { PdhPdlRejectionModule } from './components/PdhPdlRejectionModule';
 import { KillswitchModule } from './components/KillswitchModule';
-import { VwapBullBearHub } from './components/VwapBullBearHub';
 import { getDhanSecurityId, isIndexSymbol } from './data/dhanSecurityMap';
 import { INITIAL_STOCKS, StockItem } from './data/stocks';
 import { StockCalculated, DhanApiCredentials, TrendFilterType, FadedStockRecord, StockTradeJourney, IdealOptionTrade } from './types';
@@ -217,7 +216,7 @@ export default function App() {
 
 
   // Active Dashboard View Tab
-  const [activeDashboardTab, setActiveDashboardTab] = useState<'cpr_scanner' | 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'bb_mean_reversal' | 'super_trend_color_change' | 'pdh_pdl' | 'killswitch' | 'vwap_bull_bear'>('gann');
+  const [activeDashboardTab, setActiveDashboardTab] = useState<'cpr_scanner' | 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'bb_mean_reversal' | 'super_trend_color_change' | 'pdh_pdl' | 'killswitch'>('gann');
 
   // Followed Stocks State & 2-min Polling with Alarms
   const [followedSymbols, setFollowedSymbols] = useState<string[]>(() => {
@@ -1589,14 +1588,6 @@ export default function App() {
             onSelectStockDetail={(s) => setSelectedDetailStock(s)}
             onFetchAll={handleFetchAllDhan}
             isBulkLoading={isBulkLoading}
-          />
-        ) : activeDashboardTab === 'vwap_bull_bear' ? (
-          /* Dedicated VWAP Bull & Bear Hub Module */
-          <VwapBullBearHub
-            stocks={stocks}
-            onSelectStockDetail={(s) => setSelectedDetailStock(s)}
-            onOpenPositionSizer={(s) => handleOpenPositionSizer(s)}
-            onFetchSingleStock={(s) => handleFetchSingleDhan(s)}
           />
         ) : activeDashboardTab === 'killswitch' ? (
           /* Password-Protected Dhan Killswitch Module */
