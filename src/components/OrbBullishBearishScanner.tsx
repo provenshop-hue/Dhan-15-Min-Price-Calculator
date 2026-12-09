@@ -1975,26 +1975,53 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           const sAny = st as any;
           const vol = sAny.volumeRatio || 1.0;
           const rsi = sAny.rsi || 50;
-          const highP = sAny.highPrice || sAny.closePrice || 100;
-          const lowP = sAny.lowPrice || sAny.openPrice || 100;
-          const prevC = sAny.previousClose || sAny.openPrice || 100;
+          const openP = sAny.openPrice || sAny.closePrice || 100;
+          const closeP = sAny.closePrice || openP;
+          const highP = sAny.highPrice || closeP;
+          const lowP = sAny.lowPrice || openP;
+          const prevC = sAny.previousClose || openP;
 
           const pivot = (highP + lowP + prevC) / 3;
           const r1 = (2 * pivot) - lowP;
           const crossesR1 = highP >= r1 || (sAny.rsiTimeline && sAny.rsiTimeline.some((pt: any) => pt.high >= r1));
 
+          // Check upper wick proximity on ORB break candle and day candle
+          const breakCandle = sAny.rsiTimeline?.find((pt: any) => pt.timeStr === sAny.lowerBbOrbBreakTime) || sAny.rsiTimeline?.[0];
+          const bOpen = breakCandle?.open ?? openP;
+          const bClose = breakCandle?.close ?? closeP;
+          const bHigh = breakCandle?.high ?? highP;
+          const bLow = breakCandle?.low ?? lowP;
+          const bRange = Math.max(0.0001, bHigh - bLow);
+          const bUpperWickPct = bClose > bOpen ? ((bHigh - bClose) / bRange) * 100 : 100;
+
+          const dayRange = Math.max(0.0001, highP - lowP);
+          const dayUpperWickPct = closeP > openP ? ((highP - closeP) / dayRange) * 100 : 100;
+
+          const breakWickTight = bClose > bOpen && bUpperWickPct <= 20;
+          const dayWickTight = closeP > openP && dayUpperWickPct <= 20;
+          const isBodyCloseToUpperWick = breakWickTight || dayWickTight;
+          const tightestWickPct = Math.min(bUpperWickPct, dayUpperWickPct);
+
           const volumeOk = vol >= 1.5;
+          const rsiAbove67 = rsi > 67;
           const rsi68to73Ok = rsi >= 68 && rsi <= 73;
           const rsi68Ok = rsi >= 68;
           const isOpenLow = Boolean(sAny.isOpenEqualLow);
 
           let score = 0;
-          if (volumeOk && rsi68to73Ok) score += 120; // Top 3 (RSI 68-73 + good volume)
-          else if (volumeOk && rsi68Ok) score += 100; // Top 3 (min RSI 68 + good volume)
+          if (isBodyCloseToUpperWick && crossesR1 && rsiAbove67) {
+            score += 500; // Top Priority: body close to upper wick + crossed R1 + RSI > 67
+            score += Math.max(0, Math.round(20 - tightestWickPct));
+            if (breakWickTight && dayWickTight) score += 25;
+          }
+          if (volumeOk && rsi68to73Ok) score += 120; // RSI 68-73 + good volume
+          else if (volumeOk && rsi68Ok) score += 100; // min RSI 68 + good volume
           if (crossesR1 && isOpenLow) score += 60; // Top 6
+          if (isBodyCloseToUpperWick) score += 40;
+          if (rsiAbove67) score += 25;
           if (rsi68Ok) score += 20;
           if (volumeOk) score += 15;
-          if (crossesR1) score += 10;
+          if (crossesR1) score += 15;
           if (isOpenLow) score += 10;
           if (rsi >= 65) score += 5;
 
@@ -2749,31 +2776,38 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                       const open = sAny.openPrice ?? 100;
                       const close = sAny.closePrice ?? open;
                       const high = sAny.highPrice ?? close * 1.008;
-                      const prevClose = sAny.previousClose ?? open * 0.995;
-                      const prevHighEst = high * 0.995;
+                      const low = sAny.lowPrice ?? open;
+                      const prevClose = sAny.previousClose ?? open;
 
-                      const firstCandle = sAny.rsiTimeline?.[0];
-                      const firstCandleBullish = firstCandle && firstCandle.close > firstCandle.open;
-                      const firstCandleClosesAbovePrevHigh = firstCandle && firstCandle.close > prevHighEst;
+                      const pivot = (high + low + prevClose) / 3;
+                      const r1 = (2 * pivot) - low;
+                      const crossesR1 = high >= r1 || (sAny.rsiTimeline && sAny.rsiTimeline.some((pt: any) => pt.high >= r1));
+
+                      const breakCandle = sAny.rsiTimeline?.find((pt: any) => pt.timeStr === sAny.lowerBbOrbBreakTime) || sAny.rsiTimeline?.[0];
+                      const bOpen = breakCandle?.open ?? open;
+                      const bClose = breakCandle?.close ?? close;
+                      const bHigh = breakCandle?.high ?? high;
+                      const bLow = breakCandle?.low ?? low;
+                      const bRange = Math.max(0.0001, bHigh - bLow);
+                      const bUpperWickPct = bClose > bOpen ? ((bHigh - bClose) / bRange) * 100 : 100;
+
+                      const dayRange = Math.max(0.0001, high - low);
+                      const dayUpperWickPct = close > open ? ((high - close) / dayRange) * 100 : 100;
+                      const isBodyCloseToUpperWick = (bClose > bOpen && bUpperWickPct <= 20) || (close > open && dayUpperWickPct <= 20);
 
                       const rsi = sAny.rsi ?? 0;
-                      const isRsiValid = rsi >= 68 && rsi <= 73;
-                      const isBullishCandle = close > open;
-                      const isGoodVol = (sAny.volumeRatio || 1.0) >= 1.5;
                       const isOpenLow = Boolean(sAny.isOpenEqualLow);
 
                       const isPriority = Boolean(
-                        firstCandleBullish &&
-                        firstCandleClosesAbovePrevHigh &&
-                        isRsiValid &&
-                        isBullishCandle &&
-                        isGoodVol
+                        isBodyCloseToUpperWick &&
+                        crossesR1 &&
+                        rsi > 67
                       );
 
                       if (!isPriority) return null;
                       return (
                         <div className="bg-amber-400 text-slate-950 font-black text-xs px-3 py-1.5 rounded-xl text-center shadow-lg animate-pulse tracking-wide flex items-center justify-center gap-1.5">
-                          <span>⭐ TOP PRIORITY {isOpenLow ? '(OPEN = LOW BOOST)' : ''} (1st Candle Green &gt; PDH, RSI 68-73, Good Vol, Green Candle)</span>
+                          <span>⭐ TOP PRIORITY {isOpenLow ? '(OPEN = LOW BOOST)' : ''} (Body Near Upper Wick • Crossed R1 • RSI &gt; 67)</span>
                         </div>
                       );
                     })()}
