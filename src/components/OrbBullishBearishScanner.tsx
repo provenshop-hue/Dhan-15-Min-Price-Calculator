@@ -89,7 +89,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
   activeTimingFilter,
   onClearTimingFilter
 }) => {
-  const [activeTab, setActiveTab] = useState<'two_candle_orb_break' | 'three_candle_orb_clinical' | 'bullish' | 'bearish' | 'super_break_bull' | 'super_break_bear' | 'bullish_pdh_filter' | 'failed_retest' | 'orb_low_bounce' | 'bounce_candle_strength' | 'orb_zero_reversal' | 'bounce_great' | 'lightning_scalp' | 'no_retest' | 'break_and_continue' | 'orb_with_volume' | 'lowest_volume_concept' | 'bounce_and_one_direction' | 'failed_stocks' | 'bounce_after_dip' | 'bounce_after_down' | 'bounce_lower_bb' | 'orb_break_no_reversal' | 'lower_bb_orb_break' | 'tiny_wick' | 'orb_rocket_bounce' | 'strong_bullish_bounce' | 'strong_bearish_bounce' | 'middle_bb_break' | 'extreme_orb_rocket' | 'recent_discovery'>('recent_discovery');
+  const [activeTab, setActiveTab] = useState<'bullish' | 'bearish' | 'super_break_bull' | 'super_break_bear' | 'bullish_pdh_filter' | 'failed_retest' | 'orb_low_bounce' | 'bounce_candle_strength' | 'orb_zero_reversal' | 'bounce_great' | 'lightning_scalp' | 'no_retest' | 'break_and_continue' | 'orb_with_volume' | 'lowest_volume_concept' | 'bounce_and_one_direction' | 'failed_stocks' | 'bounce_after_dip' | 'bounce_after_down' | 'bounce_lower_bb' | 'orb_break_no_reversal' | 'lower_bb_orb_break' | 'tiny_wick' | 'orb_rocket_bounce' | 'strong_bullish_bounce' | 'strong_bearish_bounce' | 'middle_bb_break' | 'extreme_orb_rocket' | 'recent_discovery'>('recent_discovery');
   const [searchTerm, setSearchTerm] = useState('');
   const [sortBy, setSortBy] = useState<'BREAK_PCT' | 'LOWER_BREAK_PCT' | 'JUST_HIT' | 'HEIGHT_PCT' | 'SYMBOL'>('BREAK_PCT');
   const [shallITakeThisStock, setShallITakeThisStock] = useState<StockCalculated | null>(null);
@@ -1036,23 +1036,31 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       let lowerBbOpeningLow = 0;
       let lowerBbOpeningClose = 0;
 
-      if (stock.rsiTimeline && stock.rsiTimeline.length > 0 && isBullishQualified) {
+      if (stock.rsiTimeline && stock.rsiTimeline.length > 1 && isBullishQualified && close > open) {
         const firstCandle = stock.rsiTimeline[0];
         const middleBand = stock.ema20 !== undefined && stock.ema20 !== null ? stock.ema20 : (high + low + (close * 2)) / 4;
         const stdDev = Math.abs(high - low) / 3.5 || (close * 0.015);
-        const lowerBand = middleBand - (2 * stdDev);
+        const lowerBand = stock.bollingerLower !== undefined && stock.bollingerLower !== null
+          ? stock.bollingerLower
+          : middleBand - (2 * stdDev);
 
         const isStrictlyBullishOpening = firstCandle.close > firstCandle.open;
-        const volumeRatio = stock.volumeRatio !== undefined && stock.volumeRatio !== null ? stock.volumeRatio : 1.5;
-        const goodVolume = volumeRatio >= 1.5;
+        const avgTimelineVol = stock.rsiTimeline.reduce((acc, p) => acc + (p.volume || 0), 0) / stock.rsiTimeline.length;
+        const firstCandleVol = firstCandle.volume || 0;
+        const goodVolume = (stock.volumeRatio !== undefined && stock.volumeRatio !== null)
+          ? stock.volumeRatio >= 1.5
+          : (avgTimelineVol > 0 && firstCandleVol >= avgTimelineVol * 1.3);
         const openingWickTouchesLowerBb = firstCandle.low <= lowerBand * 1.025 && firstCandle.low >= lowerBand * 0.950;
         const orbLowInLowerHalf = orbLow <= middleBand;
-        const openingRsiOk = firstCandle.rsi >= 65;
+        const openingRsiOk = (firstCandle.rsi ?? 0) >= 65;
 
         let breakoutIdx = -1;
-        for (let i = 0; i < stock.rsiTimeline.length; i++) {
+        for (let i = 1; i < stock.rsiTimeline.length; i++) {
           const pt = stock.rsiTimeline[i];
-          if (pt.close >= orbHigh) {
+          const ptOpen = pt.open !== undefined ? pt.open : pt.close;
+          const ptVol = pt.volume || 0;
+          const ptGoodVol = avgTimelineVol > 0 ? ptVol >= avgTimelineVol : true;
+          if (pt.close >= orbHigh && pt.close > ptOpen && ptGoodVol) {
             breakoutIdx = i;
             break;
           }
@@ -1090,171 +1098,6 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         if (rsi >= 60 && isBearishCandle && bodyPct <= 25 && upperWickPct >= 40 && lowerWickPct <= 20) {
           hasTinyWick = true;
           tinyWickRsi = Math.round(rsi * 10) / 10;
-        }
-      }
-
-      let hasTwoCandleOrbBreak = false;
-      let twoCandleOrbBreakTime = '-';
-      let twoCandleThirdTime = '-';
-      let twoCandleThirdPrice = 0;
-      let twoCandleSignalTime = '-';
-      let twoCandleSignalCrossed = false;
-      let twoCandleDirection: 'BULLISH' | 'BEARISH' = 'BULLISH';
-      let twoCandleBreakPrice = 0;
-      let twoCandleFirstHeldTime = '-';
-      let twoCandleSecondHeldTime = '-';
-
-      if (stock.rsiTimeline && stock.rsiTimeline.length >= 5) {
-        let breakoutIdx = -1;
-        let isBull = false;
-
-        for (let i = 1; i < stock.rsiTimeline.length; i++) {
-          const pt = stock.rsiTimeline[i];
-          if (pt.close >= orbHigh) {
-            breakoutIdx = i;
-            isBull = true;
-            break;
-          } else if (pt.close <= orbLow) {
-            breakoutIdx = i;
-            isBull = false;
-            break;
-          }
-        }
-
-        if (breakoutIdx !== -1 && breakoutIdx + 3 < stock.rsiTimeline.length) {
-          const breakCandle = stock.rsiTimeline[breakoutIdx];
-          const breakHigh = breakCandle.high !== undefined ? breakCandle.high : Math.max(breakCandle.open ?? breakCandle.close, breakCandle.close);
-          const breakLow = breakCandle.low !== undefined ? breakCandle.low : Math.min(breakCandle.open ?? breakCandle.close, breakCandle.close);
-
-          const c1 = stock.rsiTimeline[breakoutIdx + 1];
-          const c2 = stock.rsiTimeline[breakoutIdx + 2];
-          const c3 = stock.rsiTimeline[breakoutIdx + 3];
-
-          const c1High = c1.high !== undefined ? c1.high : Math.max(c1.open ?? c1.close, c1.close);
-          const c1Low = c1.low !== undefined ? c1.low : Math.min(c1.open ?? c1.close, c1.close);
-          const c2High = c2.high !== undefined ? c2.high : Math.max(c2.open ?? c2.close, c2.close);
-          const c2Low = c2.low !== undefined ? c2.low : Math.min(c2.open ?? c2.close, c2.close);
-
-          // Subsequent next two 15-min candles must be closed and cannot cross the price of the ORB break candle
-          const nextTwoClosed = isTimelineCandleClosed(breakoutIdx + 1) && isTimelineCandleClosed(breakoutIdx + 2);
-          const twoCandlesDidNotCross = nextTwoClosed && (isBull
-            ? (c1High <= breakHigh && c1.close <= breakHigh && c2High <= breakHigh && c2.close <= breakHigh && c1.close >= orbLow && c2.close >= orbLow)
-            : (c1Low >= breakLow && c1.close >= breakLow && c2Low >= breakLow && c2.close >= breakLow && c1.close <= orbHigh && c2.close <= orbHigh));
-
-          const c3Open = c3.open !== undefined ? c3.open : c3.close;
-          const c3High = c3.high !== undefined ? c3.high : Math.max(c3Open, c3.close);
-          const c3Low = c3.low !== undefined ? c3.low : Math.min(c3Open, c3.close);
-          const isThirdClosed = isTimelineCandleClosed(breakoutIdx + 3);
-          const thirdCandleInDirection = isThirdClosed && (isBull
-            ? (c3High > breakHigh || (c3.close > c3Open && c3.close >= orbHigh))
-            : (c3Low < breakLow || (c3.close < c3Open && c3.close <= orbLow)));
-
-          if (twoCandlesDidNotCross && thirdCandleInDirection) {
-            const c4Exists = breakoutIdx + 4 < stock.rsiTimeline.length;
-            const c4 = c4Exists ? stock.rsiTimeline[breakoutIdx + 4] : null;
-            const c4High = c4 ? (c4.high !== undefined ? c4.high : Math.max(c4.open ?? c4.close, c4.close)) : 0;
-            const c4Low = c4 ? (c4.low !== undefined ? c4.low : Math.min(c4.open ?? c4.close, c4.close)) : 0;
-            const fourthCrossedBoth = Boolean(c4 && (isBull
-              ? (c4High > breakHigh && c4High > c3High)
-              : (c4Low < breakLow && c4Low < c3Low)));
-            const fourthAlreadyClosedWithoutCross = Boolean(c4 && isTimelineCandleClosed(breakoutIdx + 4) && !fourthCrossedBoth);
-
-            if (!fourthAlreadyClosedWithoutCross) {
-              hasTwoCandleOrbBreak = true;
-              twoCandleOrbBreakTime = breakCandle.timeStr;
-              twoCandleThirdTime = c3.timeStr;
-              twoCandleThirdPrice = isBull ? c3High : c3Low;
-              twoCandleSignalCrossed = fourthCrossedBoth;
-              twoCandleSignalTime = fourthCrossedBoth && c4 ? c4.timeStr : '-';
-              twoCandleDirection = isBull ? 'BULLISH' : 'BEARISH';
-              twoCandleBreakPrice = isBull ? breakHigh : breakLow;
-              twoCandleFirstHeldTime = c1.timeStr;
-              twoCandleSecondHeldTime = c2.timeStr;
-            }
-          }
-        }
-      }
-
-      let hasThreeCandleOrbClinical = false;
-      let threeCandleClinicalOrbBreakTime = '-';
-      let threeCandleClinicalSignalTime = '-';
-      let threeCandleClinicalDirection: 'BULLISH' | 'BEARISH' = 'BULLISH';
-      let threeCandleClinicalBreakPrice = 0;
-      let threeCandleClinicalBreakBodyPct = 0;
-      let threeCandleClinicalRetest1Time = '-';
-      let threeCandleClinicalRetest2Time = '-';
-
-      if (stock.rsiTimeline && stock.rsiTimeline.length >= 5) {
-        let breakoutIdx = -1;
-        let isBull = false;
-
-        for (let i = 1; i < stock.rsiTimeline.length; i++) {
-          const pt = stock.rsiTimeline[i];
-          if (pt.close >= orbHigh) {
-            breakoutIdx = i;
-            isBull = true;
-            break;
-          } else if (pt.close <= orbLow) {
-            breakoutIdx = i;
-            isBull = false;
-            break;
-          }
-        }
-
-        if (breakoutIdx !== -1 && breakoutIdx + 3 < stock.rsiTimeline.length) {
-          const isQualifyingStock = isBull ? isBullishQualified : isBearishQualified;
-          const breakCandle = stock.rsiTimeline[breakoutIdx];
-          const breakOpen = breakCandle.open !== undefined ? breakCandle.open : breakCandle.close;
-          const breakHigh = breakCandle.high !== undefined ? breakCandle.high : Math.max(breakOpen, breakCandle.close);
-          const breakLow = breakCandle.low !== undefined ? breakCandle.low : Math.min(breakOpen, breakCandle.close);
-          const breakRange = breakHigh - breakLow;
-          const breakBody = Math.abs(breakCandle.close - breakOpen);
-          const breakBodyPct = breakRange > 0 ? (breakBody / breakRange) * 100 : 0;
-
-          if (isQualifyingStock) {
-            const c1 = stock.rsiTimeline[breakoutIdx + 1];
-            const c2 = stock.rsiTimeline[breakoutIdx + 2];
-            const c3 = stock.rsiTimeline[breakoutIdx + 3];
-
-            const c1Open = c1.open !== undefined ? c1.open : c1.close;
-            const c1High = c1.high !== undefined ? c1.high : Math.max(c1Open, c1.close);
-            const c1Low = c1.low !== undefined ? c1.low : Math.min(c1Open, c1.close);
-            const c2Open = c2.open !== undefined ? c2.open : c2.close;
-            const c2High = c2.high !== undefined ? c2.high : Math.max(c2Open, c2.close);
-            const c2Low = c2.low !== undefined ? c2.low : Math.min(c2Open, c2.close);
-            const c3Open = c3.open !== undefined ? c3.open : c3.close;
-            const c3High = c3.high !== undefined ? c3.high : Math.max(c3Open, c3.close);
-            const c3Low = c3.low !== undefined ? c3.low : Math.min(c3Open, c3.close);
-
-            const nextTwoClosed = isTimelineCandleClosed(breakoutIdx + 1) && isTimelineCandleClosed(breakoutIdx + 2);
-            const isThirdClosed = isTimelineCandleClosed(breakoutIdx + 3);
-
-            // Retest candles: mostly bearish for bullish ORB break, mostly bullish for bearish ORB break
-            const hasRetestBias = isBull
-              ? (c1.close <= c1Open || c2.close <= c2Open)
-              : (c1.close >= c1Open || c2.close >= c2Open);
-
-            // Next two candles must NOT cross the ORB break candle in the opposite direction and wait before breaking out
-            const twoRetestHeld = nextTwoClosed && hasRetestBias && (isBull
-              ? (c1Low >= breakLow && c1.close >= breakLow && c2Low >= breakLow && c2.close >= breakLow && c1.close >= orbLow && c2.close >= orbLow && c1High <= breakHigh && c2High <= breakHigh)
-              : (c1High <= breakHigh && c1.close <= breakHigh && c2High <= breakHigh && c2.close <= breakHigh && c1.close <= orbHigh && c2.close <= orbHigh && c1Low >= breakLow && c2Low >= breakLow));
-
-            // Third candle bounces and breaks the ORB break candle price in the same direction
-            const thirdSignalBreak = isThirdClosed && (isBull
-              ? (c3.close > c3Open && c3High > breakHigh && c3.close > breakCandle.close && c3.close >= orbHigh)
-              : (c3.close < c3Open && c3Low < breakLow && c3.close < breakCandle.close && c3.close <= orbLow));
-
-            if (twoRetestHeld && thirdSignalBreak) {
-              hasThreeCandleOrbClinical = true;
-              threeCandleClinicalOrbBreakTime = breakCandle.timeStr;
-              threeCandleClinicalSignalTime = c3.timeStr;
-              threeCandleClinicalDirection = isBull ? 'BULLISH' : 'BEARISH';
-              threeCandleClinicalBreakPrice = isBull ? breakHigh : breakLow;
-              threeCandleClinicalBreakBodyPct = Math.round(breakBodyPct);
-              threeCandleClinicalRetest1Time = c1.timeStr;
-              threeCandleClinicalRetest2Time = c2.timeStr;
-            }
-          }
         }
       }
 
@@ -1780,17 +1623,11 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       let discoveryLabel = '';
       let triggerTimeStr = orbBreakTime;
 
-      const meetsAnyCriteria = isBullishQualified || isBearishQualified || isSuperBreakBullish || isSuperBreakBearish || isHighQualityBullish || isHighQualityBearish || hqSignalStatus === 'FAILED BREAKOUT' || hasOrbLowBounce || hasBounceCandleStrength || hasOrbZeroReversal || hasBounceGreat || hasLightningScalp || hasNoRetest || (hasTwoCandleOrbBreak && twoCandleSignalCrossed) || hasThreeCandleOrbClinical;
+      const meetsAnyCriteria = isBullishQualified || isBearishQualified || isSuperBreakBullish || isSuperBreakBearish || isHighQualityBullish || isHighQualityBearish || hqSignalStatus === 'FAILED BREAKOUT' || hasOrbLowBounce || hasBounceCandleStrength || hasOrbZeroReversal || hasBounceGreat || hasLightningScalp || hasNoRetest;
 
       if (isSuperBreakBullish || isSuperBreakBearish) {
         discoveryLabel = isSuperBreakBullish ? 'Super Break (Bullish)' : 'Super Break (Bearish)';
         triggerTimeStr = superBreakTime || orbBreakTime;
-      } else if (hasThreeCandleOrbClinical) {
-        discoveryLabel = `3 Candle ORB Clinical (${threeCandleClinicalDirection === 'BULLISH' ? 'Bullish' : 'Bearish'})`;
-        triggerTimeStr = threeCandleClinicalSignalTime || threeCandleClinicalOrbBreakTime;
-      } else if (hasTwoCandleOrbBreak && twoCandleSignalCrossed) {
-        discoveryLabel = `2 Candle ORB Break (${twoCandleDirection === 'BULLISH' ? 'Bullish' : 'Bearish'})`;
-        triggerTimeStr = twoCandleSignalTime || twoCandleOrbBreakTime;
       } else if (hasOrbZeroReversal) {
         discoveryLabel = 'ORB Zero Reversal';
         triggerTimeStr = zeroReversalTime || orbBreakTime;
@@ -1997,24 +1834,6 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         lowerBbOpeningHigh,
         lowerBbOpeningLow,
         lowerBbOpeningClose,
-        hasTwoCandleOrbBreak,
-        twoCandleOrbBreakTime: capTimeAtCurrentClock(twoCandleOrbBreakTime),
-        twoCandleThirdTime: capTimeAtCurrentClock(twoCandleThirdTime),
-        twoCandleThirdPrice,
-        twoCandleSignalTime: twoCandleSignalCrossed ? capTimeAtCurrentClock(twoCandleSignalTime) : '-',
-        twoCandleSignalCrossed,
-        twoCandleDirection,
-        twoCandleBreakPrice,
-        twoCandleFirstHeldTime: capTimeAtCurrentClock(twoCandleFirstHeldTime),
-        twoCandleSecondHeldTime: capTimeAtCurrentClock(twoCandleSecondHeldTime),
-        hasThreeCandleOrbClinical,
-        threeCandleClinicalOrbBreakTime: capTimeAtCurrentClock(threeCandleClinicalOrbBreakTime),
-        threeCandleClinicalSignalTime: capTimeAtCurrentClock(threeCandleClinicalSignalTime),
-        threeCandleClinicalDirection,
-        threeCandleClinicalBreakPrice,
-        threeCandleClinicalBreakBodyPct,
-        threeCandleClinicalRetest1Time: capTimeAtCurrentClock(threeCandleClinicalRetest1Time),
-        threeCandleClinicalRetest2Time: capTimeAtCurrentClock(threeCandleClinicalRetest2Time),
         hasTinyWick,
         tinyWickTime: capTimeAtCurrentClock(tinyWickTime),
         tinyWickRsi,
@@ -2036,8 +1855,6 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         failureTime: capTimeAtCurrentClock(failureTime),
         failedConditionsList,
         subFiltersList: [
-          { name: '2 Candle ORB Break', passed: hasTwoCandleOrbBreak },
-          { name: '3 Candle ORB Clinical', passed: hasThreeCandleOrbClinical },
           { name: 'ORB Breakout Qualified', passed: isBullishQualified || isBearishQualified },
           { name: 'Super Break (50%+)', passed: isSuperBreakBullish || isSuperBreakBearish },
           { name: 'High Quality Breakout', passed: isHighQualityBullish || isHighQualityBearish },
@@ -2110,8 +1927,6 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       if (activeTab === 'bounce_after_down' && !s.hasBounceAfterDown) return false;
       if (activeTab === 'bounce_lower_bb' && !s.hasBounceLowerBb) return false;
       if (activeTab === 'orb_break_no_reversal' && !s.hasOrbBreakNoReversal) return false;
-      if (activeTab === 'two_candle_orb_break' && !s.hasTwoCandleOrbBreak) return false;
-      if (activeTab === 'three_candle_orb_clinical' && !s.hasThreeCandleOrbClinical) return false;
       if (activeTab === 'lower_bb_orb_break' && !s.hasLowerBbOrbBreak) return false;
       if (activeTab === 'tiny_wick' && !s.hasTinyWick) return false;
       if (activeTab === 'strong_bullish_bounce' && !s.hasStrongBullishBounce) return false;
@@ -2169,11 +1984,13 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           const crossesR1 = highP >= r1 || (sAny.rsiTimeline && sAny.rsiTimeline.some((pt: any) => pt.high >= r1));
 
           const volumeOk = vol >= 1.5;
+          const rsi68to73Ok = rsi >= 68 && rsi <= 73;
           const rsi68Ok = rsi >= 68;
           const isOpenLow = Boolean(sAny.isOpenEqualLow);
 
           let score = 0;
-          if (volumeOk && rsi68Ok) score += 100; // Top 3
+          if (volumeOk && rsi68to73Ok) score += 120; // Top 3 (RSI 68-73 + good volume)
+          else if (volumeOk && rsi68Ok) score += 100; // Top 3 (min RSI 68 + good volume)
           if (crossesR1 && isOpenLow) score += 60; // Top 6
           if (rsi68Ok) score += 20;
           if (volumeOk) score += 15;
@@ -2209,15 +2026,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         return timeB - timeA; // Latest time first
       }
 
-      if (activeTab === 'two_candle_orb_break') {
-        const crossA = a.twoCandleSignalCrossed ? 1 : 0;
-        const crossB = b.twoCandleSignalCrossed ? 1 : 0;
-        if (crossA !== crossB) {
-          return crossB - crossA;
-        }
-      }
-
-      const isBear = activeTab === 'bearish' || activeTab === 'super_break_bear' || activeTab === 'strong_bearish_bounce' || (activeTab === 'retested_bounced' && !a.isBullishQualified) || (activeTab === 'failed_retest' && !a.isBullishQualified) || (activeTab === 'immediate_bounce' && !a.isBullishQualified) || (activeTab === 'orb_low_bounce' && !a.isBullishQualified) || (activeTab === 'bounce_candle_strength' && !a.isBullishQualified) || (activeTab === 'orb_zero_reversal' && !a.isBullishQualified) || (activeTab === 'bounce_great' && !a.isBullishQualified) || (activeTab === 'lightning_scalp' && !a.isBullishQualified) || (activeTab === 'no_retest' && !a.isBullishQualified) || (activeTab === 'bounce_and_one_direction' && !a.isBullishQualified) || (activeTab === 'failed_stocks' && !a.isBullishQualified) || (activeTab === 'bounce_after_dip' && !a.isBullishQualified) || (activeTab === 'bounce_after_down' && !a.isBullishQualified) || (activeTab === 'bounce_lower_bb' && !a.isBullishQualified) || (activeTab === 'orb_break_no_reversal' && !a.isBullishQualified) || (activeTab === 'lower_bb_orb_break' && !a.isBullishQualified) || (activeTab === 'two_candle_orb_break' && a.twoCandleDirection === 'BEARISH') || (activeTab === 'three_candle_orb_clinical' && a.threeCandleClinicalDirection === 'BEARISH') || (activeTab === 'orb_rocket_bounce' && !a.isBullishQualified) || (activeTab === 'extreme_orb_rocket' && a?.extremeOrbRocketStatus === 'EXTREME BEARISH') || (activeTab === 'recent_discovery' && !a.isBullishQualified);
+      const isBear = activeTab === 'bearish' || activeTab === 'super_break_bear' || activeTab === 'strong_bearish_bounce' || (activeTab === 'retested_bounced' && !a.isBullishQualified) || (activeTab === 'failed_retest' && !a.isBullishQualified) || (activeTab === 'immediate_bounce' && !a.isBullishQualified) || (activeTab === 'orb_low_bounce' && !a.isBullishQualified) || (activeTab === 'bounce_candle_strength' && !a.isBullishQualified) || (activeTab === 'orb_zero_reversal' && !a.isBullishQualified) || (activeTab === 'bounce_great' && !a.isBullishQualified) || (activeTab === 'lightning_scalp' && !a.isBullishQualified) || (activeTab === 'no_retest' && !a.isBullishQualified) || (activeTab === 'bounce_and_one_direction' && !a.isBullishQualified) || (activeTab === 'failed_stocks' && !a.isBullishQualified) || (activeTab === 'bounce_after_dip' && !a.isBullishQualified) || (activeTab === 'bounce_after_down' && !a.isBullishQualified) || (activeTab === 'bounce_lower_bb' && !a.isBullishQualified) || (activeTab === 'orb_break_no_reversal' && !a.isBullishQualified) || (activeTab === 'lower_bb_orb_break' && !a.isBullishQualified) || (activeTab === 'orb_rocket_bounce' && !a.isBullishQualified) || (activeTab === 'extreme_orb_rocket' && a?.extremeOrbRocketStatus === 'EXTREME BEARISH') || (activeTab === 'recent_discovery' && !a.isBullishQualified);
       const valA = isBear ? a.breakPctBelow : a.breakPctAbove;
       const valB = isBear ? b.breakPctBelow : b.breakPctAbove;
 
@@ -2271,8 +2080,6 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
   const orbBreakNoReversalCount = processedOrbStocks.filter(s => s.hasOrbBreakNoReversal).length;
   const lowerBbOrbBreakCount = processedOrbStocks.filter(s => s.hasLowerBbOrbBreak).length;
   const tinyWickCount = processedOrbStocks.filter(s => s.hasTinyWick).length;
-  const twoCandleOrbBreakCount = processedOrbStocks.filter(s => s.hasTwoCandleOrbBreak).length;
-  const threeCandleOrbClinicalCount = processedOrbStocks.filter(s => s.hasThreeCandleOrbClinical).length;
   const orbRocketBounceCount = processedOrbStocks.filter(s => s.hasOrbRocketBounce).length;
   const strongBullishBounceCount = processedOrbStocks.filter(s => s.hasStrongBullishBounce).length;
   const strongBearishBounceCount = processedOrbStocks.filter(s => s.hasStrongBearishBounce).length;
@@ -2400,8 +2207,6 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           </div>
           <div className="flex flex-col space-y-1.5 max-h-[720px] overflow-y-auto pr-1">
             {[
-              { id: 'two_candle_orb_break', label: `🔥 2 Candle ORB Break (${twoCandleOrbBreakCount})`, icon: Flame, color: 'text-amber-300', activeClass: 'bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black shadow-lg shadow-amber-500/40 border border-amber-300' },
-              { id: 'three_candle_orb_clinical', label: `🎯 3 Candle ORB Clinical (${threeCandleOrbClinicalCount})`, icon: Target, color: 'text-cyan-300', activeClass: 'bg-gradient-to-r from-cyan-500 to-emerald-500 text-slate-950 font-black shadow-lg shadow-cyan-500/40 border border-cyan-300' },
               { id: 'recent_discovery', label: `✨ Recent Discovery (${recentDiscoveryCount})`, icon: Sparkles, color: 'text-amber-300', activeClass: 'bg-amber-500 text-slate-950 font-black shadow-lg shadow-amber-500/40 border border-amber-300' },
               { id: 'bullish_pdh_filter', label: `🟢 Bullish PDH (${bullishPdhFilterCount})`, icon: Zap, color: 'text-emerald-300', activeClass: 'bg-emerald-600 text-white font-black shadow-lg shadow-emerald-600/30 border border-emerald-500' },
               { id: 'bullish', label: `🟢 Bullish (${bullishCount})`, icon: ArrowUpRight, color: 'text-emerald-300', activeClass: 'bg-emerald-600 text-white font-black shadow-lg shadow-emerald-600/30 border border-emerald-500' },
@@ -2772,7 +2577,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
               );
             }
 
-            const isBull = activeTab === 'bullish' || activeTab === 'super_break_bull' || (activeTab === 'two_candle_orb_break' && stock.twoCandleDirection === 'BULLISH') || (activeTab === 'three_candle_orb_clinical' && stock.threeCandleClinicalDirection === 'BULLISH');
+            const isBull = activeTab === 'bullish' || activeTab === 'super_break_bull';
             const breakPct = isBull ? stock.breakPctAbove : stock.breakPctBelow;
             const isSuper = (isBull && stock.isSuperBreakBullish) || (!isBull && stock.isSuperBreakBearish);
             const is25Above = (isBull && (stock.breakPctAbove >= stock.orbHeightPct * 1.25 || stock.breakVsHeightPct >= 125)) || (!isBull && (stock.breakPctBelow >= stock.orbHeightPct * 1.25 || stock.breakVsHeightPct >= 125));
@@ -2848,117 +2653,6 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                     </div>
                   </div>
                 </div>
-
-                {/* 🔥 2 CANDLE ORB BREAK BANNER (ORB BREAK TIMING + SIGNAL TIME ONLY WHEN 4TH CANDLE CROSSES 3RD CANDLE) */}
-                {stock.hasTwoCandleOrbBreak && (
-                  <div className={`px-5 py-4 border-b space-y-2.5 font-mono shadow-inner ${
-                    stock.twoCandleDirection === 'BULLISH'
-                      ? 'bg-gradient-to-r from-emerald-950/90 via-slate-950 to-emerald-950/90 border-emerald-500/60'
-                      : 'bg-gradient-to-r from-rose-950/90 via-slate-950 to-rose-950/90 border-rose-500/60'
-                  }`}>
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <span className="text-[10px] text-slate-300 uppercase tracking-widest block font-sans font-bold">
-                          ORB Break Timing
-                        </span>
-                        <span className="text-xl font-black text-amber-300 tracking-tight">
-                          {stock.twoCandleOrbBreakTime}
-                        </span>
-                        <span className="block text-[10px] text-slate-400">
-                          Break Candle {stock.twoCandleDirection === 'BULLISH' ? 'High' : 'Low'}: ₹{stock.twoCandleBreakPrice?.toFixed(2)}
-                        </span>
-                        <span className="block text-[10px] text-slate-400">
-                          3rd Candle ({stock.twoCandleThirdTime}) {stock.twoCandleDirection === 'BULLISH' ? 'High' : 'Low'}: ₹{stock.twoCandleThirdPrice?.toFixed(2)}
-                        </span>
-                      </div>
-
-                      {stock.twoCandleSignalCrossed ? (
-                        <div className={`text-right px-3 py-2 rounded-xl border ${
-                          stock.twoCandleDirection === 'BULLISH'
-                            ? 'bg-emerald-500/20 border-emerald-400/70'
-                            : 'bg-rose-500/20 border-rose-400/70'
-                        }`}>
-                          <span className={`text-[10px] uppercase tracking-widest block font-sans font-black ${
-                            stock.twoCandleDirection === 'BULLISH' ? 'text-emerald-300' : 'text-rose-300'
-                          }`}>
-                            {stock.twoCandleDirection === 'BULLISH' ? '🟢 BULLISH SIGNAL TIME' : '🔴 BEARISH SIGNAL TIME'}
-                          </span>
-                          <span className={`text-3xl font-black tracking-tight drop-shadow ${
-                            stock.twoCandleDirection === 'BULLISH' ? 'text-emerald-300' : 'text-rose-300'
-                          }`}>
-                            {stock.twoCandleSignalTime}
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="text-right px-3 py-2 rounded-xl border bg-slate-900/80 border-slate-700">
-                          <span className="text-[10px] uppercase tracking-widest block font-sans font-bold text-amber-300">
-                            ⏳ Awaiting Cross
-                          </span>
-                          <span className="text-xs font-bold text-slate-300 block mt-0.5">
-                            4th candle {stock.twoCandleDirection === 'BULLISH' ? '>' : '<'} ₹{(stock.twoCandleDirection === 'BULLISH'
-                              ? Math.max(stock.twoCandleBreakPrice || 0, stock.twoCandleThirdPrice || 0)
-                              : Math.min(stock.twoCandleBreakPrice || Infinity, stock.twoCandleThirdPrice || Infinity)
-                            ).toFixed(2)}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="text-[11px] text-slate-300 bg-slate-950/70 border border-slate-800 rounded-lg px-2.5 py-1.5 flex items-center justify-between">
-                      <span>2 Candles Held ({stock.twoCandleFirstHeldTime}, {stock.twoCandleSecondHeldTime})</span>
-                      <span className={stock.twoCandleDirection === 'BULLISH' ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
-                        {stock.twoCandleSignalCrossed ? 'ORB & 3rd Crossed ✅' : '3rd Candle Ready ⏳'}
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {/* 🎯 3 CANDLE ORB CLINICAL BANNER (2 RETEST CANDLES, 3RD BOUNCE SIGNAL IN BIG FONT) */}
-                {stock.hasThreeCandleOrbClinical && (
-                  <div className={`px-5 py-4 border-b space-y-2.5 font-mono shadow-inner ${
-                    stock.threeCandleClinicalDirection === 'BULLISH'
-                      ? 'bg-gradient-to-r from-emerald-950/90 via-slate-950 to-cyan-950/90 border-emerald-500/60'
-                      : 'bg-gradient-to-r from-rose-950/90 via-slate-950 to-amber-950/90 border-rose-500/60'
-                  }`}>
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <span className="text-[10px] text-cyan-300 uppercase tracking-widest block font-sans font-bold">
-                          3 Candle ORB Clinical • Break @ {stock.threeCandleClinicalOrbBreakTime}
-                        </span>
-                        <span className="text-sm font-black text-amber-300 tracking-tight block mt-0.5">
-                          Break Candle {stock.threeCandleClinicalDirection === 'BULLISH' ? 'High' : 'Low'}: ₹{stock.threeCandleClinicalBreakPrice?.toFixed(2)}
-                        </span>
-                        <span className="block text-[10px] text-slate-300 mt-0.5">
-                          Retest Candles: {stock.threeCandleClinicalRetest1Time}, {stock.threeCandleClinicalRetest2Time}
-                        </span>
-                      </div>
-
-                      <div className={`text-right px-3.5 py-2 rounded-xl border ${
-                        stock.threeCandleClinicalDirection === 'BULLISH'
-                          ? 'bg-emerald-500/20 border-emerald-400/70'
-                          : 'bg-rose-500/20 border-rose-400/70'
-                      }`}>
-                        <span className={`text-[10px] uppercase tracking-widest block font-sans font-black ${
-                          stock.threeCandleClinicalDirection === 'BULLISH' ? 'text-emerald-300' : 'text-rose-300'
-                        }`}>
-                          {stock.threeCandleClinicalDirection === 'BULLISH' ? '🟢 BULLISH SIGNAL' : '🔴 BEARISH SIGNAL'}
-                        </span>
-                        <span className={`text-3xl font-black tracking-tight drop-shadow ${
-                          stock.threeCandleClinicalDirection === 'BULLISH' ? 'text-emerald-300' : 'text-rose-300'
-                        }`}>
-                          {stock.threeCandleClinicalSignalTime}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="text-[11px] text-slate-300 bg-slate-950/70 border border-slate-800 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
-                      <span>2 Retests Held Opposite Level</span>
-                      <span className={stock.threeCandleClinicalDirection === 'BULLISH' ? 'text-emerald-400 font-bold shrink-0' : 'text-rose-400 font-bold shrink-0'}>
-                        3rd Candle Bounced &amp; Broke ✅
-                      </span>
-                    </div>
-                  </div>
-                )}
 
                 {/* ⏰ BIG PROMINENT ORB BREAK TIMING BANNER */}
                 <div className="px-4 py-3 bg-gradient-to-r from-slate-950 via-purple-950/40 to-slate-950 border-b border-slate-800 flex items-center justify-between">
@@ -3063,21 +2757,23 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                       const firstCandleClosesAbovePrevHigh = firstCandle && firstCandle.close > prevHighEst;
 
                       const rsi = sAny.rsi ?? 0;
-                      const isRsiValid = rsi >= 66 && rsi <= 73;
+                      const isRsiValid = rsi >= 68 && rsi <= 73;
                       const isBullishCandle = close > open;
+                      const isGoodVol = (sAny.volumeRatio || 1.0) >= 1.5;
                       const isOpenLow = Boolean(sAny.isOpenEqualLow);
 
                       const isPriority = Boolean(
                         firstCandleBullish &&
                         firstCandleClosesAbovePrevHigh &&
                         isRsiValid &&
-                        isBullishCandle
+                        isBullishCandle &&
+                        isGoodVol
                       );
 
                       if (!isPriority) return null;
                       return (
                         <div className="bg-amber-400 text-slate-950 font-black text-xs px-3 py-1.5 rounded-xl text-center shadow-lg animate-pulse tracking-wide flex items-center justify-center gap-1.5">
-                          <span>⭐ TOP PRIORITY {isOpenLow ? '(OPEN = LOW BOOST)' : ''} (1st Candle Green &gt; PDH, RSI 66-73, Green Candle)</span>
+                          <span>⭐ TOP PRIORITY {isOpenLow ? '(OPEN = LOW BOOST)' : ''} (1st Candle Green &gt; PDH, RSI 68-73, Good Vol, Green Candle)</span>
                         </div>
                       );
                     })()}
