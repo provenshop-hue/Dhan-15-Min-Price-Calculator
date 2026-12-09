@@ -114,6 +114,14 @@ export interface StockCalculated {
   twoCandleBreakPrice?: number;
   twoCandleFirstHeldTime?: string;
   twoCandleSecondHeldTime?: string;
+  hasThreeCandleOrbClinical?: boolean;
+  threeCandleClinicalOrbBreakTime?: string;
+  threeCandleClinicalSignalTime?: string;
+  threeCandleClinicalDirection?: 'BULLISH' | 'BEARISH';
+  threeCandleClinicalBreakPrice?: number;
+  threeCandleClinicalBreakBodyPct?: number;
+  threeCandleClinicalRetest1Time?: string;
+  threeCandleClinicalRetest2Time?: string;
   hasTinyWick?: boolean;
   tinyWickTime?: string;
   tinyWickRsi?: number;
