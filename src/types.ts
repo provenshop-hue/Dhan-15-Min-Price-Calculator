@@ -104,8 +104,6 @@ export interface StockCalculated {
   lowerBbOpeningHigh?: number;
   lowerBbOpeningLow?: number;
   lowerBbOpeningClose?: number;
-  hasPriorityBbBreak?: boolean;
-  priorityBbBreakTime?: string;
   hasTinyWick?: boolean;
   tinyWickTime?: string;
   tinyWickRsi?: number;
@@ -162,6 +160,13 @@ export interface StockCalculated {
   hqTimestamp?: string;
   hqBreakoutTime?: string;
   hqEntryTime?: string;
+  hasTwoCandleBullishRocket?: boolean;
+  twoCandleBullishRocketSignalTime?: string;
+  twoCandleBullishRocketFirstRsi?: number;
+  twoCandleBullishRocketSecondRsi?: number;
+  twoCandleBullishRocketSlopeDeg?: number;
+  twoCandleBullishRocketVwap?: number;
+  twoCandleBullishRocketSecondClose?: number;
 }
 
 export type TrendFilterType =
