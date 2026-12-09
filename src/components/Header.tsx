@@ -392,8 +392,6 @@ export const Header: React.FC<HeaderProps> = ({
               <span>🛡️ PDH & PDL</span>
             </button>
 
-
-
             <button
               onClick={() => onChangeDashboardTab('killswitch')}
               className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer ${
