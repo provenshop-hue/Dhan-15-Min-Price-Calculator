@@ -104,8 +104,13 @@ export interface StockCalculated {
   lowerBbOpeningHigh?: number;
   lowerBbOpeningLow?: number;
   lowerBbOpeningClose?: number;
-  hasPriorityBbBreak?: boolean;
-  priorityBbBreakTime?: string;
+  hasTwoCandleOrbBreak?: boolean;
+  twoCandleOrbBreakTime?: string;
+  twoCandleThirdTime?: string;
+  twoCandleDirection?: 'BULLISH' | 'BEARISH';
+  twoCandleBreakPrice?: number;
+  twoCandleFirstHeldTime?: string;
+  twoCandleSecondHeldTime?: string;
   hasTinyWick?: boolean;
   tinyWickTime?: string;
   tinyWickRsi?: number;
