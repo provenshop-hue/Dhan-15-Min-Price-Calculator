@@ -1632,6 +1632,9 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       let twoCandleBullishRocketSlopeDeg = 0;
       let twoCandleBullishRocketVwap = vwap;
       let twoCandleBullishRocketSecondClose = close;
+      let twoCandleBullishRocketIsOpenLow = false;
+      let twoCandleBullishRocketDecimalEndsZero = false;
+      let twoCandleBullishRocketPriorityScore = 0;
 
       if (stock.rsiTimeline && stock.rsiTimeline.length >= 3 && isTimelineCandleClosed(0) && isTimelineCandleClosed(1)) {
         const c1 = stock.rsiTimeline[0];
@@ -1672,6 +1675,26 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           twoCandleBullishRocketSlopeDeg = Math.round(slopeDeg * 10) / 10;
           twoCandleBullishRocketVwap = Math.round(vwapAtC2 * 100) / 100;
           twoCandleBullishRocketSecondClose = Math.round(c2Close * 100) / 100;
+
+          const openTolerance = Math.max(0.05, open * 0.0005);
+          twoCandleBullishRocketIsOpenLow = Boolean(
+            stock.isOpenEqualLow ||
+            (open > 0 && low > 0 && Math.abs(open - low) <= openTolerance)
+          );
+          const openPriceRef = stock.openPrice && stock.openPrice > 0 ? stock.openPrice : c1Open;
+          const openFormatted = openPriceRef > 0 ? openPriceRef.toFixed(2) : '';
+          twoCandleBullishRocketDecimalEndsZero = openFormatted.endsWith('0');
+          const hasDoubleZero = openFormatted.endsWith('.00');
+
+          if (twoCandleBullishRocketIsOpenLow && twoCandleBullishRocketDecimalEndsZero) {
+            twoCandleBullishRocketPriorityScore = 1000 + (hasDoubleZero ? 100 : 0) + twoCandleBullishRocketSecondRsi;
+          } else if (twoCandleBullishRocketIsOpenLow) {
+            twoCandleBullishRocketPriorityScore = 300 + twoCandleBullishRocketSecondRsi;
+          } else if (twoCandleBullishRocketDecimalEndsZero) {
+            twoCandleBullishRocketPriorityScore = 100 + twoCandleBullishRocketSecondRsi;
+          } else {
+            twoCandleBullishRocketPriorityScore = twoCandleBullishRocketSecondRsi;
+          }
         }
       }
 
@@ -1816,6 +1839,9 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         twoCandleBullishRocketSlopeDeg,
         twoCandleBullishRocketVwap,
         twoCandleBullishRocketSecondClose,
+        twoCandleBullishRocketIsOpenLow,
+        twoCandleBullishRocketDecimalEndsZero,
+        twoCandleBullishRocketPriorityScore,
         orbHigh: Math.round(orbHigh * 100) / 100,
         orbLow: Math.round(orbLow * 100) / 100,
         orbHeightPct: Math.round(orbHeightPct * 100) / 100,
@@ -2101,6 +2127,15 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           return scoreB - scoreA;
         }
         return (b.volumeRatio || 1) - (a.volumeRatio || 1);
+      }
+
+      if (activeTab === 'two_candle_bullish_rocket') {
+        const scoreA = a.twoCandleBullishRocketPriorityScore || 0;
+        const scoreB = b.twoCandleBullishRocketPriorityScore || 0;
+        if (scoreA !== scoreB) {
+          return scoreB - scoreA;
+        }
+        return (b.breakPctAbove || 0) - (a.breakPctAbove || 0);
       }
 
       if (activeTab === 'bullish_pdh_filter') {
@@ -2920,6 +2955,15 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                 {/* 🚀 2 CANDLE BULLISH ROCKET 3RD CANDLE SIGNAL BANNER */}
                 {stock.hasTwoCandleBullishRocket && (
                   <div className="px-5 py-4 bg-gradient-to-r from-emerald-950 via-slate-950 to-teal-950 border-b border-emerald-500/50 space-y-3 font-mono shadow-inner">
+                    {stock.twoCandleBullishRocketIsOpenLow && stock.twoCandleBullishRocketDecimalEndsZero ? (
+                      <div className="bg-amber-400 text-slate-950 font-black text-xs px-3 py-1.5 rounded-xl text-center shadow-lg animate-pulse tracking-wide flex items-center justify-center gap-1.5">
+                        <span>⭐ TOP PRIORITY: OPEN = LOW (₹{stock.openPrice?.toFixed(2)} • DECIMAL ENDING 0)</span>
+                      </div>
+                    ) : stock.twoCandleBullishRocketIsOpenLow ? (
+                      <div className="bg-emerald-500 text-slate-950 font-black text-xs px-3 py-1.5 rounded-xl text-center shadow-lg tracking-wide flex items-center justify-center gap-1.5">
+                        <span>🟢 OPEN = LOW (₹{stock.openPrice?.toFixed(2)})</span>
+                      </div>
+                    ) : null}
                     <div className="flex items-center justify-between gap-3">
                       <div>
                         <span className="text-[10px] text-emerald-300 uppercase tracking-widest block font-sans font-bold">

@@ -167,6 +167,9 @@ export interface StockCalculated {
   twoCandleBullishRocketSlopeDeg?: number;
   twoCandleBullishRocketVwap?: number;
   twoCandleBullishRocketSecondClose?: number;
+  twoCandleBullishRocketIsOpenLow?: boolean;
+  twoCandleBullishRocketDecimalEndsZero?: boolean;
+  twoCandleBullishRocketPriorityScore?: number;
 }
 
 export type TrendFilterType =
