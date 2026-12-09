@@ -1101,7 +1101,6 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       let twoCandleSignalCrossed = false;
       let twoCandleDirection: 'BULLISH' | 'BEARISH' = 'BULLISH';
       let twoCandleBreakPrice = 0;
-      let twoCandleBreakBodyPct = 0;
       let twoCandleFirstHeldTime = '-';
       let twoCandleSecondHeldTime = '-';
 
@@ -1124,19 +1123,8 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
 
         if (breakoutIdx !== -1 && breakoutIdx + 3 < stock.rsiTimeline.length) {
           const breakCandle = stock.rsiTimeline[breakoutIdx];
-          const breakOpen = breakCandle.open !== undefined ? breakCandle.open : breakCandle.close;
-          const breakHigh = breakCandle.high !== undefined ? breakCandle.high : Math.max(breakOpen, breakCandle.close);
-          const breakLow = breakCandle.low !== undefined ? breakCandle.low : Math.min(breakOpen, breakCandle.close);
-          const breakRange = breakHigh - breakLow;
-          const breakBody = Math.abs(breakCandle.close - breakOpen);
-          const breakBodyPct = breakRange > 0 ? (breakBody / breakRange) * 100 : 0;
-          const upperWickPct = breakRange > 0 ? ((breakHigh - Math.max(breakOpen, breakCandle.close)) / breakRange) * 100 : 0;
-          const lowerWickPct = breakRange > 0 ? ((Math.min(breakOpen, breakCandle.close) - breakLow) / breakRange) * 100 : 0;
-
-          // Break candle must have >= 65% body and close near the upper wick (for bullish) / lower wick (for bearish)
-          const breakCandleValid = breakBodyPct >= 65 && (isBull
-            ? (breakCandle.close > breakOpen && upperWickPct <= 20)
-            : (breakCandle.close < breakOpen && lowerWickPct <= 20));
+          const breakHigh = breakCandle.high !== undefined ? breakCandle.high : Math.max(breakCandle.open ?? breakCandle.close, breakCandle.close);
+          const breakLow = breakCandle.low !== undefined ? breakCandle.low : Math.min(breakCandle.open ?? breakCandle.close, breakCandle.close);
 
           const c1 = stock.rsiTimeline[breakoutIdx + 1];
           const c2 = stock.rsiTimeline[breakoutIdx + 2];
@@ -1146,43 +1134,41 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           const c1Low = c1.low !== undefined ? c1.low : Math.min(c1.open ?? c1.close, c1.close);
           const c2High = c2.high !== undefined ? c2.high : Math.max(c2.open ?? c2.close, c2.close);
           const c2Low = c2.low !== undefined ? c2.low : Math.min(c2.open ?? c2.close, c2.close);
+
+          // Subsequent next two 15-min candles must be closed and cannot cross the price of the ORB break candle
+          const nextTwoClosed = isTimelineCandleClosed(breakoutIdx + 1) && isTimelineCandleClosed(breakoutIdx + 2);
+          const twoCandlesDidNotCross = nextTwoClosed && (isBull
+            ? (c1High <= breakHigh && c1.close <= breakHigh && c2High <= breakHigh && c2.close <= breakHigh && c1.close >= orbLow && c2.close >= orbLow)
+            : (c1Low >= breakLow && c1.close >= breakLow && c2Low >= breakLow && c2.close >= breakLow && c1.close <= orbHigh && c2.close <= orbHigh));
+
           const c3Open = c3.open !== undefined ? c3.open : c3.close;
           const c3High = c3.high !== undefined ? c3.high : Math.max(c3Open, c3.close);
           const c3Low = c3.low !== undefined ? c3.low : Math.min(c3Open, c3.close);
+          const isThirdClosed = isTimelineCandleClosed(breakoutIdx + 3);
+          const thirdCandleInDirection = isThirdClosed && (isBull
+            ? (c3High > breakHigh || (c3.close > c3Open && c3.close >= orbHigh))
+            : (c3Low < breakLow || (c3.close < c3Open && c3.close <= orbLow)));
 
-          // Subsequent 3 closed 15-min candles never cross the price of the ORB break candle
-          const nextThreeClosed =
-            isTimelineCandleClosed(breakoutIdx + 1) &&
-            isTimelineCandleClosed(breakoutIdx + 2) &&
-            isTimelineCandleClosed(breakoutIdx + 3);
-          const threeCandlesDidNotCross = nextThreeClosed && (isBull
-            ? (c1High <= breakHigh && c1.close <= breakHigh &&
-               c2High <= breakHigh && c2.close <= breakHigh &&
-               c3High <= breakHigh && c3.close <= breakHigh &&
-               c1.close >= orbLow && c2.close >= orbLow && c3.close >= orbLow)
-            : (c1Low >= breakLow && c1.close >= breakLow &&
-               c2Low >= breakLow && c2.close >= breakLow &&
-               c3Low >= breakLow && c3.close >= breakLow &&
-               c1.close <= orbHigh && c2.close <= orbHigh && c3.close <= orbHigh));
-
-          if (breakCandleValid && threeCandlesDidNotCross) {
+          if (twoCandlesDidNotCross && thirdCandleInDirection) {
             const c4Exists = breakoutIdx + 4 < stock.rsiTimeline.length;
             const c4 = c4Exists ? stock.rsiTimeline[breakoutIdx + 4] : null;
             const c4High = c4 ? (c4.high !== undefined ? c4.high : Math.max(c4.open ?? c4.close, c4.close)) : 0;
             const c4Low = c4 ? (c4.low !== undefined ? c4.low : Math.min(c4.open ?? c4.close, c4.close)) : 0;
             const fourthCrossedThird = Boolean(c4 && (isBull ? c4High > c3High : c4Low < c3Low));
+            const fourthAlreadyClosedWithoutCross = Boolean(c4 && isTimelineCandleClosed(breakoutIdx + 4) && !fourthCrossedThird);
 
-            hasTwoCandleOrbBreak = true;
-            twoCandleOrbBreakTime = breakCandle.timeStr;
-            twoCandleThirdTime = c3.timeStr;
-            twoCandleThirdPrice = isBull ? c3High : c3Low;
-            twoCandleSignalCrossed = fourthCrossedThird;
-            twoCandleSignalTime = fourthCrossedThird && c4 ? c4.timeStr : '-';
-            twoCandleDirection = isBull ? 'BULLISH' : 'BEARISH';
-            twoCandleBreakPrice = isBull ? breakHigh : breakLow;
-            twoCandleBreakBodyPct = Math.round(breakBodyPct);
-            twoCandleFirstHeldTime = c1.timeStr;
-            twoCandleSecondHeldTime = c2.timeStr;
+            if (!fourthAlreadyClosedWithoutCross) {
+              hasTwoCandleOrbBreak = true;
+              twoCandleOrbBreakTime = breakCandle.timeStr;
+              twoCandleThirdTime = c3.timeStr;
+              twoCandleThirdPrice = isBull ? c3High : c3Low;
+              twoCandleSignalCrossed = fourthCrossedThird;
+              twoCandleSignalTime = fourthCrossedThird && c4 ? c4.timeStr : '-';
+              twoCandleDirection = isBull ? 'BULLISH' : 'BEARISH';
+              twoCandleBreakPrice = isBull ? breakHigh : breakLow;
+              twoCandleFirstHeldTime = c1.timeStr;
+              twoCandleSecondHeldTime = c2.timeStr;
+            }
           }
         }
       }
@@ -1931,7 +1917,6 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         twoCandleSignalCrossed,
         twoCandleDirection,
         twoCandleBreakPrice,
-        twoCandleBreakBodyPct,
         twoCandleFirstHeldTime: capTimeAtCurrentClock(twoCandleFirstHeldTime),
         twoCandleSecondHeldTime: capTimeAtCurrentClock(twoCandleSecondHeldTime),
         hasTinyWick,
@@ -2780,7 +2765,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                           {stock.twoCandleOrbBreakTime}
                         </span>
                         <span className="block text-[10px] text-slate-400">
-                          Break Candle Body: {stock.twoCandleBreakBodyPct || 65}% • {stock.twoCandleDirection === 'BULLISH' ? 'High' : 'Low'}: ₹{stock.twoCandleBreakPrice?.toFixed(2)}
+                          Break Candle {stock.twoCandleDirection === 'BULLISH' ? 'High' : 'Low'}: ₹{stock.twoCandleBreakPrice?.toFixed(2)}
                         </span>
                         <span className="block text-[10px] text-slate-400">
                           3rd Candle ({stock.twoCandleThirdTime}) {stock.twoCandleDirection === 'BULLISH' ? 'High' : 'Low'}: ₹{stock.twoCandleThirdPrice?.toFixed(2)}
@@ -2807,7 +2792,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                       ) : (
                         <div className="text-right px-3 py-2 rounded-xl border bg-slate-900/80 border-slate-700">
                           <span className="text-[10px] uppercase tracking-widest block font-sans font-bold text-amber-300">
-                            ⏳ No Cross Yet
+                            ⏳ Awaiting Cross
                           </span>
                           <span className="text-xs font-bold text-slate-300 block mt-0.5">
                             4th candle {stock.twoCandleDirection === 'BULLISH' ? '>' : '<'} ₹{stock.twoCandleThirdPrice?.toFixed(2)}
@@ -2816,10 +2801,10 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                       )}
                     </div>
 
-                    <div className="text-[11px] text-slate-300 bg-slate-950/70 border border-slate-800 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
-                      <span>3 Candles Held ({stock.twoCandleFirstHeldTime}, {stock.twoCandleSecondHeldTime}, {stock.twoCandleThirdTime})</span>
-                      <span className={stock.twoCandleDirection === 'BULLISH' ? 'text-emerald-400 font-bold shrink-0' : 'text-rose-400 font-bold shrink-0'}>
-                        {stock.twoCandleSignalCrossed ? '3rd Candle Crossed ✅' : '3 Held ✅'}
+                    <div className="text-[11px] text-slate-300 bg-slate-950/70 border border-slate-800 rounded-lg px-2.5 py-1.5 flex items-center justify-between">
+                      <span>2 Candles Held ({stock.twoCandleFirstHeldTime}, {stock.twoCandleSecondHeldTime})</span>
+                      <span className={stock.twoCandleDirection === 'BULLISH' ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                        {stock.twoCandleSignalCrossed ? '3rd Candle Crossed ✅' : '3rd Candle Ready ⏳'}
                       </span>
                     </div>
                   </div>
