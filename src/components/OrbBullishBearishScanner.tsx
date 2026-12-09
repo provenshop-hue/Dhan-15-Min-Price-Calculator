@@ -1208,14 +1208,8 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           const breakRange = breakHigh - breakLow;
           const breakBody = Math.abs(breakCandle.close - breakOpen);
           const breakBodyPct = breakRange > 0 ? (breakBody / breakRange) * 100 : 0;
-          const upperWickPct = breakRange > 0 ? ((breakHigh - Math.max(breakOpen, breakCandle.close)) / breakRange) * 100 : 0;
-          const lowerWickPct = breakRange > 0 ? ((Math.min(breakOpen, breakCandle.close) - breakLow) / breakRange) * 100 : 0;
 
-          const breakCandleClinicalValid = isQualifyingStock && breakBodyPct >= 65 && (isBull
-            ? (breakCandle.close > breakOpen && upperWickPct <= 20)
-            : (breakCandle.close < breakOpen && lowerWickPct <= 20));
-
-          if (breakCandleClinicalValid) {
+          if (isQualifyingStock) {
             const c1 = stock.rsiTimeline[breakoutIdx + 1];
             const c2 = stock.rsiTimeline[breakoutIdx + 2];
             const c3 = stock.rsiTimeline[breakoutIdx + 3];
@@ -2914,7 +2908,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                   </div>
                 )}
 
-                {/* 🎯 3 CANDLE ORB CLINICAL BANNER (65%+ BODY, 2 RETEST CANDLES, 3RD BOUNCE SIGNAL IN BIG FONT) */}
+                {/* 🎯 3 CANDLE ORB CLINICAL BANNER (2 RETEST CANDLES, 3RD BOUNCE SIGNAL IN BIG FONT) */}
                 {stock.hasThreeCandleOrbClinical && (
                   <div className={`px-5 py-4 border-b space-y-2.5 font-mono shadow-inner ${
                     stock.threeCandleClinicalDirection === 'BULLISH'
@@ -2927,7 +2921,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                           3 Candle ORB Clinical • Break @ {stock.threeCandleClinicalOrbBreakTime}
                         </span>
                         <span className="text-sm font-black text-amber-300 tracking-tight block mt-0.5">
-                          Break Body: {stock.threeCandleClinicalBreakBodyPct}% • {stock.threeCandleClinicalDirection === 'BULLISH' ? 'High' : 'Low'}: ₹{stock.threeCandleClinicalBreakPrice?.toFixed(2)}
+                          Break Candle {stock.threeCandleClinicalDirection === 'BULLISH' ? 'High' : 'Low'}: ₹{stock.threeCandleClinicalBreakPrice?.toFixed(2)}
                         </span>
                         <span className="block text-[10px] text-slate-300 mt-0.5">
                           Retest Candles: {stock.threeCandleClinicalRetest1Time}, {stock.threeCandleClinicalRetest2Time}
