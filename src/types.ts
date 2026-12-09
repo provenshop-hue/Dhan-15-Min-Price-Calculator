@@ -107,6 +107,9 @@ export interface StockCalculated {
   hasTwoCandleOrbBreak?: boolean;
   twoCandleOrbBreakTime?: string;
   twoCandleThirdTime?: string;
+  twoCandleThirdPrice?: number;
+  twoCandleSignalTime?: string;
+  twoCandleSignalCrossed?: boolean;
   twoCandleDirection?: 'BULLISH' | 'BEARISH';
   twoCandleBreakPrice?: number;
   twoCandleFirstHeldTime?: string;
