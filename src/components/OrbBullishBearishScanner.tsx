@@ -2006,6 +2006,20 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       return true;
     }).sort((a, b) => {
       if (activeTab === 'lower_bb_orb_break') {
+        const isOpenLowStock = (st: StockCalculated) => {
+          const sAny = st as any;
+          const o = Number(sAny.openPrice || 0);
+          const l = Number(sAny.lowPrice || 0);
+          const exactOpenLow = o > 0 && l > 0 && Math.abs(o - l) <= 0.005;
+          return Boolean(sAny.isOpenEqualLow || exactOpenLow);
+        };
+
+        const openLowA = isOpenLowStock(a);
+        const openLowB = isOpenLowStock(b);
+        if (openLowA !== openLowB) {
+          return openLowB ? 1 : -1;
+        }
+
         const getSuperOrbScore = (st: StockCalculated) => {
           const sAny = st as any;
           const vol = sAny.volumeRatio || 1.0;
@@ -2016,20 +2030,20 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
 
           const pivot = (highP + lowP + prevC) / 3;
           const r1 = (2 * pivot) - lowP;
-          const crossesR1 = highP >= r1 || (sAny.rsiTimeline && sAny.rsiTimeline.some((pt: any) => pt.high >= r1));
+          const crossesR1 =
+            sAny.lowerBbR1Status === 'Crossed R1' ||
+            highP >= r1 ||
+            (sAny.rsiTimeline && sAny.rsiTimeline.some((pt: any) => pt.high >= r1));
 
           const volumeOk = vol >= 1.5;
-          const rsi68Ok = rsi >= 68;
-          const isOpenLow = Boolean(sAny.isOpenEqualLow);
+          const rsi68Ok = rsi >= 68 && rsi <= 73;
 
           let score = 0;
-          if (volumeOk && rsi68Ok) score += 100; // Top 3
-          if (crossesR1 && isOpenLow) score += 60; // Top 6
+          if (crossesR1) score += 50;
+          if (volumeOk && rsi68Ok) score += 40;
           if (rsi68Ok) score += 20;
           if (volumeOk) score += 15;
-          if (crossesR1) score += 10;
-          if (isOpenLow) score += 10;
-          if (rsi >= 65) score += 5;
+          if (rsi >= 63 && rsi <= 73) score += 10;
 
           return score;
         };
@@ -2785,9 +2799,9 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                 {/* 🚀 SUPER ORB BREAK EXACT OPENING RSI & OHLC BANNER */}
                 {stock.hasLowerBbOrbBreak && (
                   <div className="px-5 py-4 bg-gradient-to-r from-slate-950 via-amber-950/95 to-slate-950 border-b border-amber-500/50 space-y-3 font-mono shadow-inner">
-                    {stock.isOpenEqualLow && (
-                      <div className="bg-emerald-500 text-slate-950 font-black text-sm px-3 py-1.5 rounded-xl text-center shadow-lg animate-pulse tracking-wide flex items-center justify-center gap-1.5">
-                        <span>🟢 OPEN = LOW DETECTED</span>
+                    {(stock.isOpenEqualLow || ((stock.openPrice || 0) > 0 && (stock.lowPrice || 0) > 0 && Math.abs((stock.openPrice || 0) - (stock.lowPrice || 0)) <= 0.005)) && (
+                      <div className="bg-emerald-500 text-slate-950 font-black text-xs sm:text-sm px-3 py-1.5 rounded-xl text-center shadow-lg animate-pulse tracking-wide flex items-center justify-center gap-1.5">
+                        <span>⭐ TOP PRIORITY: OPEN = LOW + ALL SUPER ORB CONDITIONS</span>
                       </div>
                     )}
                     {stock.hasLowerBbOrbBreak && (() => {
@@ -2805,7 +2819,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                       const rsi = sAny.rsi ?? 0;
                       const isRsiValid = rsi >= 65 && rsi <= 73;
                       const isBullishCandle = close > open;
-                      const isOpenLow = Boolean(sAny.isOpenEqualLow);
+                      const isOpenLow = Boolean(sAny.isOpenEqualLow || (open > 0 && (sAny.lowPrice || 0) > 0 && Math.abs(open - (sAny.lowPrice || 0)) <= 0.005));
 
                       const isPriority = Boolean(
                         firstCandleBullish &&
@@ -2817,7 +2831,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                       if (!isPriority) return null;
                       return (
                         <div className="bg-amber-400 text-slate-950 font-black text-xs px-3 py-1.5 rounded-xl text-center shadow-lg animate-pulse tracking-wide flex items-center justify-center gap-1.5">
-                          <span>⭐ TOP PRIORITY {isOpenLow ? '(OPEN = LOW BOOST)' : ''} (1st Candle Green &gt; PDH, RSI 65-73, Green Candle)</span>
+                          <span>🔥 HIGH CONVICTION {isOpenLow ? '(OPEN = LOW)' : ''} (1st Candle Green &gt; PDH, RSI 65-73, Green Candle)</span>
                         </div>
                       );
                     })()}
