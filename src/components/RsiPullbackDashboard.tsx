@@ -5,7 +5,7 @@ import { analyzeBullishCombinations } from '../utils/bullishCombinations';
 import { evaluateHighConfidenceTrade, HighConfidenceTradeAnalysis } from '../utils/highConfidenceTrade';
 import { BullishFilterSection } from './BullishFilterSection';
 import { SectorDominanceBadgesBar } from './SectorDominanceBadgesBar';
-import { calculateRSI, isOpenLowPattern, isOpenHighPattern, isHighClosePattern } from '../utils/gann';
+import { calculateRSI, isOpenLowPattern, isOpenHighPattern, isHighClosePattern, isRsiLowQualifying } from '../utils/gann';
 import { 
   TrendingUp, 
   TrendingDown, 
@@ -72,6 +72,7 @@ type PullbackFilterType =
   | 'BULLISH_SWEET_SPOT' 
   | 'BULLISH_MOMENTUM' 
   | 'OVERSOLD' 
+  | 'RSI_LOW'
   | 'HIGH_SCORE'
   | 'VOL_INCREASING'
   | 'OPEN_LOW'
@@ -110,6 +111,7 @@ export const RECIPE_OPTIONS: RecipeOption[] = [
   { id: 'BULLISH_SWEET_SPOT', label: '🍯 RSI Sweet Spot (40-55)', category: 'RSI & Pullback Setup', description: 'RSI in prime pullback entry zone' },
   { id: 'BULLISH_MOMENTUM', label: '🚀 Bullish Momentum RSI (>55)', category: 'RSI & Pullback Setup', description: 'RSI rising strong above 55' },
   { id: 'OVERSOLD', label: '📉 Oversold Reversal (<40)', category: 'RSI & Pullback Setup', description: 'Oversold RSI looking for bounce' },
+  { id: 'RSI_LOW', label: '📉 RSI Low (RSI < 30 & Stoch < 19)', category: 'RSI & Pullback Setup', description: 'Deeply oversold: 14-period RSI < 30 and Stochastic %K < 19' },
   { id: 'HIGH_SCORE', label: '⚡ High Pullback Score (≥75)', category: 'RSI & Pullback Setup', description: 'Overall pullback rating 75+' },
   { id: 'PULLBACK_15M_BOUNCE', label: '⏳ 15m Pullback Bounce', category: 'RSI & Pullback Setup', description: '15-min price bouncing off VWAP/EMA' },
 
@@ -235,6 +237,8 @@ export const RsiPullbackDashboard: React.FC<RsiPullbackDashboardProps> = ({
         return analysis.pullbackCategory === 'BULLISH_MOMENTUM';
       case 'OVERSOLD':
         return analysis.pullbackCategory === 'OVERSOLD_BOUNCE';
+      case 'RSI_LOW':
+        return isRsiLowQualifying(stock).isMatch;
       case 'HIGH_SCORE':
         return analysis.pullbackScore >= 75;
       case 'PULLBACK_15M_BOUNCE':
@@ -392,6 +396,7 @@ export const RsiPullbackDashboard: React.FC<RsiPullbackDashboardProps> = ({
     let bullishSweetSpot = 0;
     let bullishMomentum = 0;
     let oversold = 0;
+    let rsiLowCount = 0;
     let highScore = 0;
     let openLowCount = 0;
     let openHighCount = 0;
@@ -420,6 +425,7 @@ export const RsiPullbackDashboard: React.FC<RsiPullbackDashboardProps> = ({
       if (analysis.pullbackCategory === 'BULLISH_SWEET_SPOT') bullishSweetSpot++;
       if (analysis.pullbackCategory === 'BULLISH_MOMENTUM') bullishMomentum++;
       if (analysis.pullbackCategory === 'OVERSOLD_BOUNCE') oversold++;
+      if (isRsiLowQualifying(stock).isMatch) rsiLowCount++;
       if (analysis.pullbackScore >= 75) highScore++;
       if (analysis.pullback15mBounce && analysis.pullback15mBounce.isPullbackBounce) pullback15mBounceCount++;
 
@@ -468,6 +474,7 @@ export const RsiPullbackDashboard: React.FC<RsiPullbackDashboardProps> = ({
       bullishSweetSpot,
       bullishMomentum,
       oversold,
+      rsiLowCount,
       highScore,
       openLowCount,
       openHighCount,
@@ -543,6 +550,9 @@ export const RsiPullbackDashboard: React.FC<RsiPullbackDashboardProps> = ({
       if (activeFilter === 'OVERSOLD') {
         return analysis.pullbackCategory === 'OVERSOLD_BOUNCE';
       }
+      if (activeFilter === 'RSI_LOW') {
+        return isRsiLowQualifying(stock).isMatch;
+      }
       if (activeFilter === 'HIGH_SCORE') {
         return analysis.pullbackScore >= 75;
       }
@@ -613,6 +623,14 @@ export const RsiPullbackDashboard: React.FC<RsiPullbackDashboardProps> = ({
         const scoreA = get100PercentBearishScore(a.stock);
         const scoreB = get100PercentBearishScore(b.stock);
         if (scoreB !== scoreA) return scoreB - scoreA;
+      }
+
+      if (activeFilter === 'RSI_LOW') {
+        const rA = isRsiLowQualifying(a.stock);
+        const rB = isRsiLowQualifying(b.stock);
+        const sumA = (rA.rsiVal ?? 99) + (rA.stochK ?? 99);
+        const sumB = (rB.rsiVal ?? 99) + (rB.stochK ?? 99);
+        if (Math.abs(sumA - sumB) > 0.01) return sumA - sumB;
       }
 
       if (sortBy === 'SCORE_DESC') return b.analysis.pullbackScore - a.analysis.pullbackScore;
@@ -2268,6 +2286,17 @@ export const RsiPullbackDashboard: React.FC<RsiPullbackDashboardProps> = ({
           </button>
 
           <button
+            onClick={() => setActiveFilter(activeFilter === 'RSI_LOW' ? 'ALL' : 'RSI_LOW')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all border flex items-center gap-1 ${
+              activeFilter === 'RSI_LOW'
+                ? 'bg-rose-600 text-white border-rose-700 shadow-2xs ring-2 ring-rose-300'
+                : 'bg-rose-50 text-rose-900 hover:bg-rose-100 border-rose-300'
+            }`}
+          >
+            <span>📉 RSI Low (&lt;30 &amp; Stoch &lt;19) ({stats.rsiLowCount})</span>
+          </button>
+
+          <button
             onClick={() => setActiveFilter('VOL_INCREASING')}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center space-x-1 ${
               activeFilter === 'VOL_INCREASING'
@@ -2626,6 +2655,16 @@ export const RsiPullbackDashboard: React.FC<RsiPullbackDashboardProps> = ({
                             {stock.candleTimestamp && <span className="text-[9px] font-mono font-bold text-emerald-950">({stock.candleTimestamp})</span>}
                           </span>
                         )}
+                        {(() => {
+                          const rsiLow = isRsiLowQualifying(stock);
+                          if (!rsiLow.isMatch) return null;
+                          return (
+                            <span className="bg-rose-100 text-rose-900 text-[10px] font-black px-2 py-0.5 rounded border border-rose-300 flex items-center gap-1">
+                              <span>📉 RSI LOW</span>
+                              <span className="font-mono text-[9px]">RSI {rsiLow.rsiVal} • Stoch {rsiLow.stochK}</span>
+                            </span>
+                          );
+                        })()}
                         {((stock.openPrice !== undefined && stock.openPrice !== null && stock.openPrice > 0)
                           ? isOpenHighPattern(stock.openPrice, stock.highPrice, stock.first15mHigh)
                           : false) && (

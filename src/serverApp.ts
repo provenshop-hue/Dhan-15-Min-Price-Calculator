@@ -873,6 +873,22 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
           const volDeltaPct = prevVol > 0 ? Math.round(((vol - prevVol) / prevVol) * 1000) / 10 : 0;
           const volDirection: 'INCREASING' | 'DECREASING' | 'FLAT' = volDelta > 0 ? 'INCREASING' : volDelta < 0 ? 'DECREASING' : 'FLAT';
 
+          // 14-period Stochastic %K up to current candle
+          const stochWindow = candlesList.slice(Math.max(0, c.idx - 13), c.idx + 1);
+          let stochK: number | null = null;
+          if (stochWindow.length > 0) {
+            let lowestLow = Infinity;
+            let highestHigh = -Infinity;
+            for (const sc of stochWindow) {
+              if (sc.low > 0 && sc.low < lowestLow) lowestLow = sc.low;
+              if (sc.high > highestHigh) highestHigh = sc.high;
+            }
+            if (isFinite(lowestLow) && isFinite(highestHigh) && highestHigh > lowestLow) {
+              const rawK = ((c.close - lowestLow) / (highestHigh - lowestLow)) * 100;
+              stochK = Math.round(Math.max(0, Math.min(100, rawK)) * 10) / 10;
+            }
+          }
+
           return {
             timeStr: c.timeStr,
             open: c.open,
@@ -881,6 +897,7 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
             close: c.close,
             volume: vol,
             rsi: candleRsi,
+            stochasticK: stochK,
             rsiDirection: direction,
             rsiDelta: delta,
             volumeDirection: volDirection,
@@ -889,9 +906,10 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
           };
         });
 
-        // 14-period RSI calculated up to the latest candle
+        // 14-period RSI & Stochastic %K calculated up to the latest candle
         const latestRsiObj = rsiTimeline[rsiTimeline.length - 1];
         const rsi = latestRsiObj ? latestRsiObj.rsi : null;
+        const stochasticK = latestRsiObj ? (latestRsiObj.stochasticK ?? null) : null;
 
         // Calculate 14-period ADX from historical candles
         const calcADXForCandles = (cList: Array<{ high: number; low: number; close: number }>, period = 14): number | null => {
@@ -988,6 +1006,7 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
           totalVolume: sessionTotalVol,
           rsi,
           adx,
+          stochasticK,
           vwap: sessionVWAP,
           rsiTimeline,
           totalCandles: openCandles.length

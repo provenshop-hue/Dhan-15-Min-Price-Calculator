@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { StockCalculated } from '../types';
 import { openDhanChart } from '../utils/dhanChartHelper';
 import { SectorDominanceBadgesBar } from './SectorDominanceBadgesBar';
+import { isRsiLowQualifying } from '../utils/gann';
 import { 
   Target, 
   TrendingUp, 
@@ -89,7 +90,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
   activeTimingFilter,
   onClearTimingFilter
 }) => {
-  const [activeTab, setActiveTab] = useState<'bullish' | 'bearish' | 'super_break_bull' | 'super_break_bear' | 'bullish_pdh_filter' | 'failed_retest' | 'orb_low_bounce' | 'bounce_candle_strength' | 'orb_zero_reversal' | 'bounce_great' | 'lightning_scalp' | 'no_retest' | 'break_and_continue' | 'orb_with_volume' | 'lowest_volume_concept' | 'bounce_and_one_direction' | 'failed_stocks' | 'bounce_after_dip' | 'bounce_after_down' | 'bounce_lower_bb' | 'orb_break_no_reversal' | 'lower_bb_orb_break' | 'priority_bb_break' | 'tiny_wick' | 'orb_rocket_bounce' | 'strong_bullish_bounce' | 'strong_bearish_bounce' | 'middle_bb_break' | 'extreme_orb_rocket' | 'recent_discovery'>('recent_discovery');
+  const [activeTab, setActiveTab] = useState<'bullish' | 'bearish' | 'super_break_bull' | 'super_break_bear' | 'bullish_pdh_filter' | 'rsi_low' | 'failed_retest' | 'orb_low_bounce' | 'bounce_candle_strength' | 'orb_zero_reversal' | 'bounce_great' | 'lightning_scalp' | 'no_retest' | 'break_and_continue' | 'orb_with_volume' | 'lowest_volume_concept' | 'bounce_and_one_direction' | 'failed_stocks' | 'bounce_after_dip' | 'bounce_after_down' | 'bounce_lower_bb' | 'orb_break_no_reversal' | 'lower_bb_orb_break' | 'priority_bb_break' | 'tiny_wick' | 'orb_rocket_bounce' | 'strong_bullish_bounce' | 'strong_bearish_bounce' | 'middle_bb_break' | 'extreme_orb_rocket' | 'recent_discovery'>('recent_discovery');
   const [searchTerm, setSearchTerm] = useState('');
   const [sortBy, setSortBy] = useState<'BREAK_PCT' | 'LOWER_BREAK_PCT' | 'JUST_HIT' | 'HEIGHT_PCT' | 'SYMBOL'>('BREAK_PCT');
   const [shallITakeThisStock, setShallITakeThisStock] = useState<StockCalculated | null>(null);
@@ -1729,9 +1730,18 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
 
       const hasBullishPdhFilter = isGapValid && isR1Closed && noRej && isRsiOk && isVolOk && isVwapOk && (stock.pctChange || 0) >= 0;
 
+      // 📉 RSI LOW FILTER (RSI < 30 AND Stochastic %K < 19)
+      const rsiLowCheck = isRsiLowQualifying(stock);
+      const hasRsiLow = rsiLowCheck.isMatch;
+      const rsiLowValue = rsiLowCheck.rsiVal ?? Math.round(rsi * 10) / 10;
+      const rsiLowStochK = rsiLowCheck.stochK ?? 0;
+
       return {
         ...stock,
         hasBullishPdhFilter,
+        hasRsiLow,
+        rsiLowValue,
+        rsiLowStochK,
         orbHigh: Math.round(orbHigh * 100) / 100,
         orbLow: Math.round(orbLow * 100) / 100,
         orbHeightPct: Math.round(orbHeightPct * 100) / 100,
@@ -1852,6 +1862,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           { name: 'Strong Bull/Bear Bounce', passed: hasStrongBullishBounce || hasStrongBearishBounce },
           { name: 'Middle BB Break', passed: hasMiddleBbBreak },
           { name: 'ORB Rocket Bounce', passed: hasOrbRocketBounce },
+          { name: 'RSI Low (RSI < 30 & Stoch < 19)', passed: hasRsiLow },
         ],
         hasRecentDiscovery,
         discoveryLabel,
@@ -1883,6 +1894,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       if (activeTab === 'super_break_bull' && !s.isSuperBreakBullish) return false;
       if (activeTab === 'super_break_bear' && !s.isSuperBreakBearish) return false;
       if (activeTab === 'bullish_pdh_filter' && !s.hasBullishPdhFilter) return false;
+      if (activeTab === 'rsi_low' && !s.hasRsiLow) return false;
 
       if (activeTab === 'failed_retest' && !s.hasFailedRetest) return false;
       if (activeTab === 'orb_low_bounce' && !s.hasOrbLowBounce) return false;
@@ -1990,6 +2002,15 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         return (b.volumeRatio || 1) - (a.volumeRatio || 1);
       }
 
+      if (activeTab === 'rsi_low') {
+        const scoreA = (a.rsiLowValue ?? 99) + (a.rsiLowStochK ?? 99);
+        const scoreB = (b.rsiLowValue ?? 99) + (b.rsiLowStochK ?? 99);
+        if (Math.abs(scoreA - scoreB) > 0.01) {
+          return scoreA - scoreB;
+        }
+        return (a.rsiLowValue ?? 99) - (b.rsiLowValue ?? 99);
+      }
+
       if (activeTab === 'bullish_pdh_filter') {
         const volA = (a.volumeRatio || 1.0);
         const volB = (b.volumeRatio || 1.0);
@@ -2069,6 +2090,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
   const extremeOrbRocketCount = processedOrbStocks.filter(s => s?.extremeOrbRocketStatus && s.extremeOrbRocketStatus !== 'NO TRADE').length;
   const recentDiscoveryCount = processedOrbStocks.filter(s => s.hasRecentDiscovery).length;
   const bullishPdhFilterCount = processedOrbStocks.filter(s => s.hasBullishPdhFilter).length;
+  const rsiLowCount = processedOrbStocks.filter(s => s.hasRsiLow).length;
 
   return (
     <div className="space-y-6 animate-fade-in pb-20 relative">
@@ -2190,6 +2212,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           <div className="flex flex-col space-y-1.5 max-h-[720px] overflow-y-auto pr-1">
             {[
               { id: 'recent_discovery', label: `✨ Recent Discovery (${recentDiscoveryCount})`, icon: Sparkles, color: 'text-amber-300', activeClass: 'bg-amber-500 text-slate-950 font-black shadow-lg shadow-amber-500/40 border border-amber-300' },
+              { id: 'rsi_low', label: `📉 RSI Low (${rsiLowCount})`, icon: TrendingDown, color: 'text-rose-300', activeClass: 'bg-rose-600 text-white font-black shadow-lg shadow-rose-600/30 border border-rose-400' },
               { id: 'bullish_pdh_filter', label: `🟢 Bullish PDH (${bullishPdhFilterCount})`, icon: Zap, color: 'text-emerald-300', activeClass: 'bg-emerald-600 text-white font-black shadow-lg shadow-emerald-600/30 border border-emerald-500' },
               { id: 'bullish', label: `🟢 Bullish (${bullishCount})`, icon: ArrowUpRight, color: 'text-emerald-300', activeClass: 'bg-emerald-600 text-white font-black shadow-lg shadow-emerald-600/30 border border-emerald-500' },
               { id: 'bearish', label: `🔴 Bearish (${bearishCount})`, icon: ArrowDownRight, color: 'text-rose-300', activeClass: 'bg-rose-600 text-white font-black shadow-lg shadow-rose-600/30 border border-rose-500' },
@@ -2791,6 +2814,33 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                         <span className="text-slate-400 text-[10px] block font-sans font-bold uppercase tracking-wider mb-1">Close</span>
                         <strong className="text-cyan-300 font-black text-xs sm:text-sm">₹{stock.lowerBbOpeningClose?.toFixed(2) ?? stock.closePrice?.toFixed(2)}</strong>
                       </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* 📉 RSI LOW (< 30 & STOCHASTIC < 19) BANNER */}
+                {stock.hasRsiLow && (
+                  <div className="px-5 py-3.5 bg-gradient-to-r from-rose-950 via-slate-950 to-rose-950 border-b border-rose-500/50 space-y-2 font-mono shadow-inner">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <span className="text-[10px] text-rose-300 uppercase tracking-widest block font-sans font-bold">
+                          14-Period RSI (&lt; 30)
+                        </span>
+                        <span className="text-2xl font-black text-rose-300 tracking-tight drop-shadow">
+                          {stock.rsiLowValue}
+                        </span>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-[10px] text-amber-300 uppercase tracking-widest block font-sans font-bold">
+                          Stochastic %K (&lt; 19)
+                        </span>
+                        <span className="text-2xl font-black text-amber-300 tracking-tight drop-shadow">
+                          {stock.rsiLowStochK}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="bg-rose-500/20 border border-rose-400/50 text-rose-200 font-black text-[11px] px-3 py-1 rounded-lg text-center tracking-wide">
+                      📉 RSI LOW MATCH — RSI &lt; 30 &amp; STOCHASTIC &lt; 19
                     </div>
                   </div>
                 )}

@@ -1,4 +1,4 @@
-import { GannCalcResult } from '../types';
+import { GannCalcResult, StockCalculated } from '../types';
 
 /**
  * Calculates Relative Strength Index (RSI) for an array of closing prices using Wilder's Smoothing method
@@ -650,6 +650,90 @@ export function isOpenCalcGreaterThan10AndCloseLessThan3(stock: { openCalc?: num
   const closeVal = (stock.closeCalc !== undefined && stock.closeCalc !== null) ? stock.closeCalc : stock.closePrice;
   if (openVal === undefined || openVal === null || closeVal === undefined || closeVal === null) return false;
   return openVal > 10 && closeVal < 3;
+}
+
+/**
+ * Calculates 14-period Stochastic Oscillator %K (0 - 100) from stock.stochasticK,
+ * intraday rsiTimeline candles, or day OHLC fallback.
+ */
+export function calculateStochasticK(stock: StockCalculated, period: number = 14): number | null {
+  if (stock.stochasticK !== undefined && stock.stochasticK !== null && !isNaN(stock.stochasticK)) {
+    return Math.round(stock.stochasticK * 10) / 10;
+  }
+
+  if (stock.rsiTimeline && stock.rsiTimeline.length > 0) {
+    const latest = stock.rsiTimeline[stock.rsiTimeline.length - 1];
+    if (latest.stochasticK !== undefined && latest.stochasticK !== null && !isNaN(latest.stochasticK)) {
+      return Math.round(latest.stochasticK * 10) / 10;
+    }
+
+    const slice = stock.rsiTimeline.slice(-Math.max(1, period));
+    let lowestLow = Infinity;
+    let highestHigh = -Infinity;
+    for (const pt of slice) {
+      const h = pt.high !== undefined && pt.high !== null && pt.high > 0 ? pt.high : pt.close;
+      const l = pt.low !== undefined && pt.low !== null && pt.low > 0 ? pt.low : pt.close;
+      if (l > 0 && l < lowestLow) lowestLow = l;
+      if (h > highestHigh) highestHigh = h;
+    }
+    const latestClose = stock.closePrice && stock.closePrice > 0 ? stock.closePrice : latest.close;
+    if (isFinite(lowestLow) && isFinite(highestHigh) && highestHigh > lowestLow && latestClose > 0) {
+      const k = ((latestClose - lowestLow) / (highestHigh - lowestLow)) * 100;
+      const clamped = Math.max(0, Math.min(100, k));
+      return Math.round(clamped * 10) / 10;
+    }
+  }
+
+  const high = stock.highPrice;
+  const low = stock.lowPrice;
+  const close = stock.closePrice;
+  if (high && low && close && high > low && close > 0) {
+    const k = ((close - low) / (high - low)) * 100;
+    const clamped = Math.max(0, Math.min(100, k));
+    return Math.round(clamped * 10) / 10;
+  }
+
+  return null;
+}
+
+/**
+ * Checks if a stock meets the RSI Low criteria:
+ * RSI < 30 AND Stochastic %K < 19
+ */
+export function isRsiLowQualifying(stock: StockCalculated): {
+  isMatch: boolean;
+  rsiVal: number | null;
+  stochK: number | null;
+} {
+  const hasRealData = Boolean(
+    stock.isFetched ||
+    (stock.rsi !== undefined && stock.rsi !== null) ||
+    (stock.rsiTimeline && stock.rsiTimeline.length > 0)
+  );
+  if (!hasRealData) {
+    return { isMatch: false, rsiVal: null, stochK: null };
+  }
+
+  const rsiVal =
+    stock.rsi !== undefined && stock.rsi !== null && !isNaN(stock.rsi)
+      ? stock.rsi
+      : stock.rsiTimeline && stock.rsiTimeline.length > 0
+      ? stock.rsiTimeline[stock.rsiTimeline.length - 1].rsi
+      : null;
+
+  const stochK = calculateStochasticK(stock, 14);
+
+  const isMatch =
+    rsiVal !== null &&
+    stochK !== null &&
+    rsiVal < 30 &&
+    stochK < 19;
+
+  return {
+    isMatch,
+    rsiVal: rsiVal !== null ? Math.round(rsiVal * 10) / 10 : null,
+    stochK,
+  };
 }
 
 

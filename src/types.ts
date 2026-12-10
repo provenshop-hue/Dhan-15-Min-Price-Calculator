@@ -46,6 +46,7 @@ export interface StockCalculated {
   gannScore?: number | null;
   rsi?: number | null;
   adx?: number | null;
+  stochasticK?: number | null;
   rsiTimeline?: RsiIntradayPoint[];
   vwap?: number | null;
   vwapStatus?: 'Above' | 'Below' | 'At' | null;
@@ -162,6 +163,9 @@ export interface StockCalculated {
   hqTimestamp?: string;
   hqBreakoutTime?: string;
   hqEntryTime?: string;
+  hasRsiLow?: boolean;
+  rsiLowValue?: number;
+  rsiLowStochK?: number;
 }
 
 export type TrendFilterType =
@@ -238,6 +242,7 @@ export interface RsiIntradayPoint {
   close: number;
   volume?: number;
   rsi: number;
+  stochasticK?: number | null;
   rsiDirection: 'INCREASING' | 'DECREASING' | 'FLAT';
   rsiDelta: number;
   volumeDirection?: 'INCREASING' | 'DECREASING' | 'FLAT';
