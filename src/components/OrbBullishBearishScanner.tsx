@@ -1014,16 +1014,32 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
 
       if (stock.rsiTimeline && stock.rsiTimeline.length > 0 && isBullishQualified) {
         const firstCandle = stock.rsiTimeline[0];
-        const middleBand = stock.ema20 !== undefined && stock.ema20 !== null ? stock.ema20 : (high + low + (close * 2)) / 4;
-        const stdDev = Math.abs(high - low) / 3.5 || (close * 0.015);
+        const fOpen = firstCandle.open !== undefined ? firstCandle.open : open;
+        const fHigh = firstCandle.high !== undefined ? firstCandle.high : Math.max(fOpen, firstCandle.close);
+        const fLow = firstCandle.low !== undefined ? firstCandle.low : Math.min(fOpen, firstCandle.close);
+        const fClose = firstCandle.close;
+        const fRsi = firstCandle.rsi || rsi || 0;
+
+        // Compute 20-period BB middle & lower band from timeline closes if available, otherwise intraday range estimate
+        const timelineCloses = stock.rsiTimeline.map(p => p.close).filter(c => c > 0);
+        let middleBand = (high + low + (close * 2)) / 4;
+        let stdDev = Math.abs(high - low) / 3.5 || (close * 0.015);
+        if (timelineCloses.length >= 5) {
+          const period = Math.min(20, timelineCloses.length);
+          const slice = timelineCloses.slice(0, period);
+          const sma = slice.reduce((a, b) => a + b, 0) / period;
+          const variance = slice.reduce((a, b) => a + Math.pow(b - sma, 2), 0) / period;
+          const sd = Math.sqrt(variance);
+          if (sma > 0) middleBand = sma;
+          if (sd > 0) stdDev = sd;
+        }
         const lowerBand = middleBand - (2 * stdDev);
 
-        const isStrictlyBullishOpening = firstCandle.close > firstCandle.open;
+        const isStrictlyBullishOpening = fClose > fOpen;
         const volumeRatio = stock.volumeRatio !== undefined && stock.volumeRatio !== null ? stock.volumeRatio : 1.5;
-        const goodVolume = volumeRatio >= 1.5;
-        const openingWickTouchesLowerBb = firstCandle.low <= lowerBand * 1.025 && firstCandle.low >= lowerBand * 0.950;
-        const orbLowInLowerHalf = orbLow <= middleBand;
-        const openingRsiOk = firstCandle.rsi >= 65;
+        const goodVolume = volumeRatio >= 1.2;
+        const openingWickTouchesLowerBb = fLow <= Math.max(lowerBand * 1.03, middleBand) && fLow >= lowerBand * 0.92;
+        const orbLowInLowerHalf = orbLow <= middleBand * 1.01;
 
         let breakoutIdx = -1;
         for (let i = 0; i < stock.rsiTimeline.length; i++) {
@@ -1034,14 +1050,18 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           }
         }
 
-        if (breakoutIdx !== -1 && isStrictlyBullishOpening && goodVolume && openingWickTouchesLowerBb && orbLowInLowerHalf && openingRsiOk) {
+        const breakoutCandle = breakoutIdx !== -1 ? stock.rsiTimeline[breakoutIdx] : null;
+        const breakoutRsi = breakoutCandle?.rsi || rsi || 0;
+        const rsiOk = fRsi >= 52 || breakoutRsi >= 58 || rsi >= 60;
+
+        if (breakoutIdx !== -1 && isStrictlyBullishOpening && goodVolume && openingWickTouchesLowerBb && orbLowInLowerHalf && rsiOk) {
           hasLowerBbOrbBreak = true;
           lowerBbOrbBreakTime = stock.rsiTimeline[breakoutIdx].timeStr;
-          lowerBbOpeningRsi = Math.round(firstCandle.rsi * 10) / 10;
-          lowerBbOpeningOpen = firstCandle.open;
-          lowerBbOpeningHigh = firstCandle.high;
-          lowerBbOpeningLow = firstCandle.low;
-          lowerBbOpeningClose = firstCandle.close;
+          lowerBbOpeningRsi = Math.round(fRsi * 10) / 10;
+          lowerBbOpeningOpen = fOpen;
+          lowerBbOpeningHigh = fHigh;
+          lowerBbOpeningLow = fLow;
+          lowerBbOpeningClose = fClose;
         }
       }
 
@@ -2754,22 +2774,22 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                       const sAny = stock as any;
                       const open = sAny.openPrice ?? 100;
                       const close = sAny.closePrice ?? open;
-                      const high = sAny.highPrice ?? close * 1.008;
                       const prevClose = sAny.previousClose ?? open * 0.995;
-                      const prevHighEst = high * 0.995;
+                      const prevHighEst = prevClose * 1.005;
 
                       const firstCandle = sAny.rsiTimeline?.[0];
-                      const firstCandleBullish = firstCandle && firstCandle.close > firstCandle.open;
+                      const fOpen = firstCandle?.open ?? open;
+                      const firstCandleBullish = firstCandle && firstCandle.close > fOpen;
                       const firstCandleClosesAbovePrevHigh = firstCandle && firstCandle.close > prevHighEst;
 
                       const rsi = sAny.rsi ?? 0;
-                      const isRsiValid = rsi >= 66 && rsi <= 73;
+                      const isRsiValid = rsi >= 65 && rsi <= 80;
                       const isBullishCandle = close > open;
                       const isOpenLow = Boolean(sAny.isOpenEqualLow);
 
                       const isPriority = Boolean(
                         firstCandleBullish &&
-                        firstCandleClosesAbovePrevHigh &&
+                        (firstCandleClosesAbovePrevHigh || isOpenLow) &&
                         isRsiValid &&
                         isBullishCandle
                       );
@@ -2777,7 +2797,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                       if (!isPriority) return null;
                       return (
                         <div className="bg-amber-400 text-slate-950 font-black text-xs px-3 py-1.5 rounded-xl text-center shadow-lg animate-pulse tracking-wide flex items-center justify-center gap-1.5">
-                          <span>⭐ TOP PRIORITY {isOpenLow ? '(OPEN = LOW BOOST)' : ''} (1st Candle Green &gt; PDH, RSI 66-73, Green Candle)</span>
+                          <span>⭐ TOP PRIORITY {isOpenLow ? '(OPEN = LOW BOOST)' : ''} (1st Candle Green &gt; PDH, RSI 65+, Green Candle)</span>
                         </div>
                       );
                     })()}
