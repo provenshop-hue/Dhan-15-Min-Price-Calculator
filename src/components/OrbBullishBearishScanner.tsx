@@ -1043,8 +1043,8 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         const openingWickTouchesLowerBb = fLow <= Math.max(lowerBand * 1.03, middleBand) && fLow >= lowerBand * 0.92;
         const orbLowInLowerHalf = orbLow <= middleBand * 1.01;
 
-        // Opening 15m candle RSI must be minimum 63 and maximum 73
-        const openingRsiOk = fRsi >= 63 && fRsi <= 73;
+        // Opening 15m candle RSI must be minimum 62 and maximum 75
+        const openingRsiOk = fRsi >= 62 && fRsi <= 75;
 
         // Must cross or be close to R1 Pivot Point (within 0.5% below R1 or crossed R1)
         const prevCForR1 = stock.previousClose || open * 0.995;
@@ -1060,11 +1060,22 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           stock.rsiTimeline.some(pt => (pt.high !== undefined ? pt.high >= r1Level * 0.995 : false) || pt.close >= r1Level * 0.995);
         const r1Ok = crossedR1 || closeToR1;
 
-        // Signal must only show after the close of the first 15-minute candle (i >= 1)
+        // Signal must only show after the close of the first 15-minute candle (i >= 1),
+        // when a subsequent candle crossed >= 0.20% breakout distance or price crossed the first 15m candle high
         let breakoutIdx = -1;
         for (let i = 1; i < stock.rsiTimeline.length; i++) {
           const pt = stock.rsiTimeline[i];
-          if (pt.close >= orbHigh || (i === stock.rsiTimeline.length - 1 && close >= orbHigh)) {
+          const ptHigh = pt.high !== undefined ? pt.high : Math.max(pt.open !== undefined ? pt.open : pt.close, pt.close);
+          const candleCrossed020 = orbHigh > 0 && (
+            ((pt.close - orbHigh) / orbHigh) * 100 >= 0.20 ||
+            ((ptHigh - orbHigh) / orbHigh) * 100 >= 0.20
+          );
+          const candleCrossedFirst15m = pt.close > fHigh || ptHigh > fHigh;
+          const livePriceCrossed =
+            i === stock.rsiTimeline.length - 1 &&
+            (breakPctAbove >= 0.20 || close > fHigh);
+
+          if (candleCrossed020 || candleCrossedFirst15m || livePriceCrossed) {
             breakoutIdx = i;
             break;
           }
@@ -2036,14 +2047,14 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
             (sAny.rsiTimeline && sAny.rsiTimeline.some((pt: any) => pt.high >= r1));
 
           const volumeOk = vol >= 1.5;
-          const rsi68Ok = rsi >= 68 && rsi <= 73;
+          const rsi68Ok = rsi >= 68 && rsi <= 75;
 
           let score = 0;
           if (crossesR1) score += 50;
           if (volumeOk && rsi68Ok) score += 40;
           if (rsi68Ok) score += 20;
           if (volumeOk) score += 15;
-          if (rsi >= 63 && rsi <= 73) score += 10;
+          if (rsi >= 62 && rsi <= 75) score += 10;
 
           return score;
         };
@@ -2817,7 +2828,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                       const firstCandleClosesAbovePrevHigh = firstCandle && firstCandle.close > prevHighEst;
 
                       const rsi = sAny.rsi ?? 0;
-                      const isRsiValid = rsi >= 65 && rsi <= 73;
+                      const isRsiValid = rsi >= 65 && rsi <= 75;
                       const isBullishCandle = close > open;
                       const isOpenLow = Boolean(sAny.isOpenEqualLow || (open > 0 && (sAny.lowPrice || 0) > 0 && Math.abs(open - (sAny.lowPrice || 0)) <= 0.005));
 
@@ -2831,15 +2842,15 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                       if (!isPriority) return null;
                       return (
                         <div className="bg-amber-400 text-slate-950 font-black text-xs px-3 py-1.5 rounded-xl text-center shadow-lg animate-pulse tracking-wide flex items-center justify-center gap-1.5">
-                          <span>🔥 HIGH CONVICTION {isOpenLow ? '(OPEN = LOW)' : ''} (1st Candle Green &gt; PDH, RSI 65-73, Green Candle)</span>
+                          <span>🔥 HIGH CONVICTION {isOpenLow ? '(OPEN = LOW)' : ''} (1st Candle Green &gt; PDH, RSI 65-75, Green Candle)</span>
                         </div>
                       );
                     })()}
                     <div className="flex items-center justify-between">
                       <div>
-                        <span className="text-[10px] text-amber-300 uppercase tracking-widest block font-sans font-bold">Super ORB Opening Candle RSI (63 - 73)</span>
+                        <span className="text-[10px] text-amber-300 uppercase tracking-widest block font-sans font-bold">Super ORB Opening Candle RSI (62 - 75)</span>
                         <span className="text-3xl font-black text-amber-300 tracking-tight drop-shadow">
-                          {stock.lowerBbOpeningRsi || Math.round(stock.rsi || 63)}
+                          {stock.lowerBbOpeningRsi || Math.round(stock.rsi || 62)}
                         </span>
                       </div>
                       <div className="text-right">
