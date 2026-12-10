@@ -1013,7 +1013,6 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       let lowerBbOpeningClose = 0;
       let lowerBbR1Level = 0;
       let lowerBbR1Status = '';
-      let lowerBbSlopeAngle = 0;
 
       if (stock.rsiTimeline && stock.rsiTimeline.length >= 2 && isBullishQualified) {
         const firstCandle = stock.rsiTimeline[0];
@@ -1061,31 +1060,20 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           stock.rsiTimeline.some(pt => (pt.high !== undefined ? pt.high >= r1Level * 0.995 : false) || pt.close >= r1Level * 0.995);
         const r1Ok = crossedR1 || closeToR1;
 
-        // Only show candle that breaks ORB High (after first 15m candle closes, i >= 1),
-        // meets 0.20% breakout distance or crosses first 15m high, and has slope angle 32° to 40°
+        // Show signal after first 15m candle closes (i >= 1) when price moves strictly above 0.20% past ORB High
         let breakoutIdx = -1;
-        let matchedSlopeAngle = 0;
         for (let i = 1; i < stock.rsiTimeline.length; i++) {
           const pt = stock.rsiTimeline[i];
           const ptHigh = pt.high !== undefined ? pt.high : Math.max(pt.open !== undefined ? pt.open : pt.close, pt.close);
           const candleEndClose = (i === stock.rsiTimeline.length - 1 && close > pt.close) ? close : pt.close;
-          const breaksOrbHigh = pt.close > orbHigh || (i === stock.rsiTimeline.length - 1 && close > orbHigh);
-          const candleCrossed020 = orbHigh > 0 && (
-            ((candleEndClose - orbHigh) / orbHigh) * 100 >= 0.20 ||
-            ((ptHigh - orbHigh) / orbHigh) * 100 >= 0.20
+          const candleMovedAbove020 = orbHigh > 0 && (
+            ((candleEndClose - orbHigh) / orbHigh) * 100 > 0.20 ||
+            ((ptHigh - orbHigh) / orbHigh) * 100 > 0.20
           );
-          const candleCrossedFirst15m = candleEndClose > fHigh || ptHigh > fHigh;
+          const liveMovedAbove020 = i === stock.rsiTimeline.length - 1 && breakPctAbove > 0.20;
 
-          if (breaksOrbHigh && (candleCrossed020 || candleCrossedFirst15m)) {
-            const prevPt = stock.rsiTimeline[i - 1];
-            const slopeBase = prevPt && prevPt.close > 0 ? prevPt.close : (pt.open !== undefined && pt.open > 0 ? pt.open : candleEndClose);
-            const pctMove = slopeBase > 0 ? ((candleEndClose - slopeBase) / slopeBase) * 100 : 0;
-            const slopeDeg = Math.round((Math.atan(pctMove) * (180 / Math.PI)) * 10) / 10;
-
-            if (slopeDeg >= 32 && slopeDeg <= 40) {
-              breakoutIdx = i;
-              matchedSlopeAngle = slopeDeg;
-            }
+          if (candleMovedAbove020 || liveMovedAbove020) {
+            breakoutIdx = i;
             break;
           }
         }
@@ -1100,7 +1088,6 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           lowerBbOpeningClose = fClose;
           lowerBbR1Level = Math.round(r1Level * 100) / 100;
           lowerBbR1Status = crossedR1 ? 'Crossed R1' : 'Close to R1';
-          lowerBbSlopeAngle = matchedSlopeAngle;
         }
       }
 
@@ -1886,7 +1873,6 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         lowerBbOpeningClose,
         lowerBbR1Level,
         lowerBbR1Status,
-        lowerBbSlopeAngle,
         hasPriorityBbBreak,
         priorityBbBreakTime: capTimeAtCurrentClock(priorityBbBreakTime),
         hasTinyWick,
@@ -2877,15 +2863,6 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                         <span>🎯 R1 Pivot Target: ₹{stock.lowerBbR1Level.toFixed(2)}</span>
                         <span className="bg-emerald-500 text-slate-950 px-2 py-0.5 rounded-lg text-[10px] uppercase">
                           {stock.lowerBbR1Status}
-                        </span>
-                      </div>
-                    ) : null}
-
-                    {stock.lowerBbSlopeAngle ? (
-                      <div className="bg-cyan-500/15 border border-cyan-400/50 text-cyan-200 font-black text-xs px-3 py-1.5 rounded-xl flex items-center justify-between">
-                        <span>📐 Breakout Slope Angle: {stock.lowerBbSlopeAngle.toFixed(1)}°</span>
-                        <span className="bg-cyan-400 text-slate-950 px-2 py-0.5 rounded-lg text-[10px] uppercase">
-                          32°–40° Range
                         </span>
                       </div>
                     ) : null}
