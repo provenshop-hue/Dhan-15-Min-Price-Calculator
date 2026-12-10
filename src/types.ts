@@ -107,6 +107,7 @@ export interface StockCalculated {
   lowerBbOpeningClose?: number;
   lowerBbR1Level?: number;
   lowerBbR1Status?: string;
+  lowerBbSlopeAngle?: number;
   hasPriorityBbBreak?: boolean;
   priorityBbBreakTime?: string;
   hasTinyWick?: boolean;
