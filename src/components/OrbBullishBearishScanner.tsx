@@ -1022,26 +1022,23 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         const fClose = firstCandle.close;
         const fRsi = firstCandle.rsi || 0;
 
-        // Compute 20-period BB middle & lower band from timeline closes if available, otherwise intraday range estimate
-        const timelineCloses = stock.rsiTimeline.map(p => p.close).filter(c => c > 0);
-        let middleBand = (high + low + (close * 2)) / 4;
-        let stdDev = Math.abs(high - low) / 3.5 || (close * 0.015);
-        if (timelineCloses.length >= 5) {
-          const period = Math.min(20, timelineCloses.length);
-          const slice = timelineCloses.slice(0, period);
-          const sma = slice.reduce((a, b) => a + b, 0) / period;
-          const variance = slice.reduce((a, b) => a + Math.pow(b - sma, 2), 0) / period;
-          const sd = Math.sqrt(variance);
-          if (sma > 0) middleBand = sma;
-          if (sd > 0) stdDev = sd;
-        }
-        const lowerBand = middleBand - (2 * stdDev);
-
         const isStrictlyBullishOpening = fClose > fOpen;
         const volumeRatio = stock.volumeRatio !== undefined && stock.volumeRatio !== null ? stock.volumeRatio : 1.5;
         const goodVolume = volumeRatio >= 1.2;
-        const openingWickTouchesLowerBb = fLow <= Math.max(lowerBand * 1.03, middleBand) && fLow >= lowerBand * 0.92;
-        const orbLowInLowerHalf = orbLow <= middleBand * 1.01;
+
+        // Lower wick must touch and bounce back from the ORB Low line
+        const lowerWickTouchedAndBouncedOrbLow = stock.rsiTimeline.slice(1).some((pt, idxOffset) => {
+          const ptOpen = pt.open !== undefined ? pt.open : pt.close;
+          const ptLow = pt.low !== undefined ? pt.low : Math.min(ptOpen, pt.close);
+          const bodyBottom = Math.min(ptOpen, pt.close);
+          const hasLowerWick = bodyBottom > ptLow;
+          const touchedOrbLow = orbLow > 0 && ptLow <= orbLow * 1.006 && ptLow >= orbLow * 0.990;
+          const nextPt = stock.rsiTimeline![idxOffset + 2];
+          const bouncedBack =
+            (pt.close > orbLow && pt.close > ptLow && bodyBottom >= orbLow * 0.997) ||
+            (nextPt ? (nextPt.close > pt.close && nextPt.close > orbLow) : (close > pt.close && close > orbLow));
+          return hasLowerWick && touchedOrbLow && bouncedBack;
+        });
 
         // Opening 15m candle RSI must be minimum 62 and maximum 75
         const openingRsiOk = fRsi >= 62 && fRsi <= 75;
@@ -1078,7 +1075,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           }
         }
 
-        if (breakoutIdx !== -1 && isStrictlyBullishOpening && goodVolume && openingWickTouchesLowerBb && orbLowInLowerHalf && openingRsiOk && r1Ok) {
+        if (breakoutIdx !== -1 && isStrictlyBullishOpening && goodVolume && lowerWickTouchedAndBouncedOrbLow && openingRsiOk && r1Ok) {
           hasLowerBbOrbBreak = true;
           lowerBbOrbBreakTime = stock.rsiTimeline[breakoutIdx].timeStr;
           lowerBbOpeningRsi = Math.round(fRsi * 10) / 10;
@@ -2866,6 +2863,11 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                         </span>
                       </div>
                     ) : null}
+
+                    <div className="bg-emerald-500/15 border border-emerald-400/50 text-emerald-200 font-black text-xs px-3 py-1.5 rounded-xl flex items-center justify-between">
+                      <span>🕯️ Lower Wick Touched &amp; Bounced ORB Low</span>
+                      <span className="text-emerald-300">₹{stock.orbLow?.toFixed(2)}</span>
+                    </div>
 
                     {/* Opening 15m Candle OHLC */}
                     <div className="bg-slate-950/90 border border-amber-500/40 rounded-xl p-3.5 grid grid-cols-4 divide-x divide-amber-500/30 text-center">
