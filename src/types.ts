@@ -173,7 +173,8 @@ export interface StockCalculated {
   bollingerLower?: number | null;
   hasOpenLowRsiBreak?: boolean;
   openLowRsiBreakTime?: string;
-  openLowRsiBreakUpperBb?: number;
+  openLowRsiBreakBodyPct?: number;
+  openLowRsiBreakUpperWickPct?: number;
   openLowRsiBreakRsi?: number;
 }
 

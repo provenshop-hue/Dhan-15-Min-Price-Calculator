@@ -1779,7 +1779,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       const rsiLowValue = rsiLowCheck.rsiVal ?? Math.round(rsi * 10) / 10;
       const rsiLowStochK = rsiLowCheck.stochK ?? 0;
 
-      // 🔥 OPEN LOW RSI BREAK (Open = Low, RSI > 65, goes out & closes outside Upper Bollinger Band)
+      // 🔥 OPEN LOW RSI BREAK (Open = Low, 1st candle bullish >= 65% body & close to upper wick, RSI 65-75)
       const openLowTol = Math.max(0.05, open * 0.0005);
       const isOpenLowMatch = Boolean(
         stock.isOpenEqualLow ||
@@ -1788,49 +1788,26 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       );
       const latestTimelinePt = stock.rsiTimeline && stock.rsiTimeline.length > 0 ? stock.rsiTimeline[stock.rsiTimeline.length - 1] : null;
       const effectiveRsiForOpenLow = stock.rsi !== undefined && stock.rsi !== null ? stock.rsi : (latestTimelinePt?.rsi ?? rsi);
-      const isRsiAbove65 = effectiveRsiForOpenLow > 65;
+      const isRsi65To75 = effectiveRsiForOpenLow >= 65 && effectiveRsiForOpenLow <= 75;
 
-      let upperBbVal = stock.bollingerUpper ?? latestTimelinePt?.bollingerUpper ?? null;
-      if ((upperBbVal === null || upperBbVal === undefined || upperBbVal <= 0) && stock.rsiTimeline && stock.rsiTimeline.length >= 2) {
-        const bbCloses = stock.rsiTimeline.map(p => p.close).filter(c => c > 0);
-        if (bbCloses.length >= 2) {
-          const period = Math.min(20, bbCloses.length);
-          const slice = bbCloses.slice(-period);
-          const sma = slice.reduce((a, b) => a + b, 0) / slice.length;
-          const variance = slice.reduce((a, b) => a + Math.pow(b - sma, 2), 0) / slice.length;
-          const sd = Math.sqrt(variance);
-          upperBbVal = Math.round((sma + 2 * sd) * 100) / 100;
-        }
-      }
-      if (upperBbVal === null || upperBbVal === undefined || upperBbVal <= 0) {
-        const fallbackMid = (high + low + close * 2) / 4;
-        const fallbackSd = Math.abs(high - low) / 3.5 || close * 0.015;
-        upperBbVal = Math.round((fallbackMid + 2 * fallbackSd) * 100) / 100;
-      }
+      const firstCForOpenLow = stock.rsiTimeline && stock.rsiTimeline.length > 0 ? stock.rsiTimeline[0] : null;
+      const fcOpen = firstCForOpenLow?.open ?? stock.first15mOpen ?? open;
+      const fcHigh = firstCForOpenLow?.high ?? stock.first15mHigh ?? high;
+      const fcLow = firstCForOpenLow?.low ?? stock.first15mLow ?? low;
+      const fcClose = firstCForOpenLow?.close ?? stock.first15mClose ?? close;
 
-      let openLowRsiBreakTime = orbBreakTime;
-      let candleClosedOutBb = false;
-      if (stock.rsiTimeline && stock.rsiTimeline.length > 0) {
-        for (const pt of stock.rsiTimeline) {
-          const ptUpper = pt.bollingerUpper ?? upperBbVal;
-          const ptHigh = pt.high !== undefined ? pt.high : Math.max(pt.open ?? pt.close, pt.close);
-          if (ptUpper > 0 && ptHigh > ptUpper && pt.close > ptUpper) {
-            candleClosedOutBb = true;
-            openLowRsiBreakTime = pt.timeStr;
-            break;
-          }
-        }
-        if (!candleClosedOutBb && upperBbVal > 0 && close > upperBbVal && high > upperBbVal) {
-          candleClosedOutBb = true;
-          openLowRsiBreakTime = latestTimelinePt?.timeStr || orbBreakTime;
-        }
-      } else if (upperBbVal > 0 && high > upperBbVal && close > upperBbVal) {
-        candleClosedOutBb = true;
-      }
+      const fcRange = fcHigh - fcLow;
+      const fcBody = fcClose - fcOpen;
+      const fcIsBullish = fcClose > fcOpen;
+      const fcBodyPct = fcRange > 0 ? (fcBody / fcRange) * 100 : 0;
+      const fcUpperWickPct = fcRange > 0 ? ((fcHigh - fcClose) / fcRange) * 100 : 100;
+      const fcHas65PctBody = fcRange > 0 && fcBodyPct >= 65;
+      const fcCloseToUpperWick = fcRange > 0 && fcUpperWickPct <= 20;
 
-      const wentOutAndClosedBb = upperBbVal > 0 && close > upperBbVal && candleClosedOutBb;
-      const hasOpenLowRsiBreak = Boolean(isOpenLowMatch && isRsiAbove65 && wentOutAndClosedBb);
-      const openLowRsiBreakUpperBb = Math.round(upperBbVal * 100) / 100;
+      const hasOpenLowRsiBreak = Boolean(isOpenLowMatch && fcIsBullish && fcHas65PctBody && fcCloseToUpperWick && isRsi65To75);
+      const openLowRsiBreakTime = firstCForOpenLow?.timeStr || '09:15 AM';
+      const openLowRsiBreakBodyPct = Math.round(fcBodyPct * 10) / 10;
+      const openLowRsiBreakUpperWickPct = Math.round(fcUpperWickPct * 10) / 10;
       const openLowRsiBreakRsi = Math.round(effectiveRsiForOpenLow * 10) / 10;
 
       return {
@@ -1841,7 +1818,8 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         rsiLowStochK,
         hasOpenLowRsiBreak,
         openLowRsiBreakTime: capTimeAtCurrentClock(openLowRsiBreakTime),
-        openLowRsiBreakUpperBb,
+        openLowRsiBreakBodyPct,
+        openLowRsiBreakUpperWickPct,
         openLowRsiBreakRsi,
         orbHigh: Math.round(orbHigh * 100) / 100,
         orbLow: Math.round(orbLow * 100) / 100,
@@ -2122,11 +2100,11 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       }
 
       if (activeTab === 'open_low_rsi_break') {
-        const bbDistA = a.openLowRsiBreakUpperBb && a.closePrice ? ((a.closePrice - a.openLowRsiBreakUpperBb) / a.openLowRsiBreakUpperBb) * 100 : 0;
-        const bbDistB = b.openLowRsiBreakUpperBb && b.closePrice ? ((b.closePrice - b.openLowRsiBreakUpperBb) / b.openLowRsiBreakUpperBb) * 100 : 0;
-        const rsiDiff = (b.openLowRsiBreakRsi ?? b.rsi ?? 0) - (a.openLowRsiBreakRsi ?? a.rsi ?? 0);
-        if (Math.abs(rsiDiff) > 0.1) return rsiDiff;
-        return bbDistB - bbDistA;
+        const bodyDiff = (b.openLowRsiBreakBodyPct ?? 0) - (a.openLowRsiBreakBodyPct ?? 0);
+        if (Math.abs(bodyDiff) > 0.5) return bodyDiff;
+        const wickDiff = (a.openLowRsiBreakUpperWickPct ?? 99) - (b.openLowRsiBreakUpperWickPct ?? 99);
+        if (Math.abs(wickDiff) > 0.5) return wickDiff;
+        return (b.openLowRsiBreakRsi ?? b.rsi ?? 0) - (a.openLowRsiBreakRsi ?? a.rsi ?? 0);
       }
 
       if (activeTab === 'rsi_low') {
@@ -2967,12 +2945,12 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                 {stock.hasOpenLowRsiBreak && (
                   <div className="px-5 py-3.5 bg-gradient-to-r from-emerald-950 via-slate-950 to-emerald-950 border-b border-emerald-500/50 space-y-2 font-mono shadow-inner">
                     <div className="bg-emerald-500 text-slate-950 font-black text-xs px-3 py-1 rounded-lg text-center tracking-wide">
-                      🔥 OPEN = LOW CONFIRMED + CLOSED OUTSIDE UPPER BB
+                      🔥 OPEN = LOW + 1ST CANDLE BULLISH (&ge;65% BODY, CLOSE TO HIGH)
                     </div>
                     <div className="flex items-center justify-between gap-3">
                       <div>
                         <span className="text-[10px] text-emerald-300 uppercase tracking-widest block font-sans font-bold">
-                          14-Period RSI (&gt; 65)
+                          14-Period RSI (65 - 75)
                         </span>
                         <span className="text-2xl font-black text-emerald-300 tracking-tight drop-shadow">
                           {stock.openLowRsiBreakRsi}
@@ -2980,18 +2958,18 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                       </div>
                       <div className="text-center">
                         <span className="text-[10px] text-amber-300 uppercase tracking-widest block font-sans font-bold">
-                          Upper BB Break
+                          1st Candle Body
                         </span>
                         <span className="text-lg font-black text-amber-300 tracking-tight drop-shadow">
-                          ₹{stock.openLowRsiBreakUpperBb?.toFixed(2)}
+                          {stock.openLowRsiBreakBodyPct?.toFixed(1)}%
                         </span>
                       </div>
                       <div className="text-right">
                         <span className="text-[10px] text-cyan-300 uppercase tracking-widest block font-sans font-bold">
-                          Break Time
+                          Upper Wick
                         </span>
                         <span className="text-lg font-black text-cyan-300 tracking-tight drop-shadow">
-                          {stock.openLowRsiBreakTime}
+                          {stock.openLowRsiBreakUpperWickPct?.toFixed(1)}%
                         </span>
                       </div>
                     </div>
