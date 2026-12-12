@@ -168,6 +168,13 @@ export interface StockCalculated {
   hasRsiLow?: boolean;
   rsiLowValue?: number;
   rsiLowStochK?: number;
+  bollingerUpper?: number | null;
+  bollingerMiddle?: number | null;
+  bollingerLower?: number | null;
+  hasOpenLowRsiBreak?: boolean;
+  openLowRsiBreakTime?: string;
+  openLowRsiBreakUpperBb?: number;
+  openLowRsiBreakRsi?: number;
 }
 
 export type TrendFilterType =
@@ -245,6 +252,9 @@ export interface RsiIntradayPoint {
   volume?: number;
   rsi: number;
   stochasticK?: number | null;
+  bollingerUpper?: number | null;
+  bollingerMiddle?: number | null;
+  bollingerLower?: number | null;
   rsiDirection: 'INCREASING' | 'DECREASING' | 'FLAT';
   rsiDelta: number;
   volumeDirection?: 'INCREASING' | 'DECREASING' | 'FLAT';

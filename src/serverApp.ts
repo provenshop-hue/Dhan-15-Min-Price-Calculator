@@ -889,6 +889,20 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
             }
           }
 
+          // 20-period Bollinger Bands (SMA20 +/- 2 * StdDev) up to current candle
+          const bbWindow = closesUpToCandle.slice(-20);
+          let bollingerMiddle: number | null = null;
+          let bollingerUpper: number | null = null;
+          let bollingerLower: number | null = null;
+          if (bbWindow.length >= 2) {
+            const sma = bbWindow.reduce((sum, val) => sum + val, 0) / bbWindow.length;
+            const variance = bbWindow.reduce((sum, val) => sum + Math.pow(val - sma, 2), 0) / bbWindow.length;
+            const sd = Math.sqrt(variance);
+            bollingerMiddle = Math.round(sma * 100) / 100;
+            bollingerUpper = Math.round((sma + 2 * sd) * 100) / 100;
+            bollingerLower = Math.round((sma - 2 * sd) * 100) / 100;
+          }
+
           return {
             timeStr: c.timeStr,
             open: c.open,
@@ -898,6 +912,9 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
             volume: vol,
             rsi: candleRsi,
             stochasticK: stochK,
+            bollingerUpper,
+            bollingerMiddle,
+            bollingerLower,
             rsiDirection: direction,
             rsiDelta: delta,
             volumeDirection: volDirection,
@@ -906,10 +923,13 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
           };
         });
 
-        // 14-period RSI & Stochastic %K calculated up to the latest candle
+        // 14-period RSI, Stochastic %K, and Bollinger Bands calculated up to the latest candle
         const latestRsiObj = rsiTimeline[rsiTimeline.length - 1];
         const rsi = latestRsiObj ? latestRsiObj.rsi : null;
         const stochasticK = latestRsiObj ? (latestRsiObj.stochasticK ?? null) : null;
+        const bollingerUpper = latestRsiObj ? (latestRsiObj.bollingerUpper ?? null) : null;
+        const bollingerMiddle = latestRsiObj ? (latestRsiObj.bollingerMiddle ?? null) : null;
+        const bollingerLower = latestRsiObj ? (latestRsiObj.bollingerLower ?? null) : null;
 
         // Calculate 14-period ADX from historical candles
         const calcADXForCandles = (cList: Array<{ high: number; low: number; close: number }>, period = 14): number | null => {
@@ -1007,6 +1027,9 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
           rsi,
           adx,
           stochasticK,
+          bollingerUpper,
+          bollingerMiddle,
+          bollingerLower,
           vwap: sessionVWAP,
           rsiTimeline,
           totalCandles: openCandles.length
