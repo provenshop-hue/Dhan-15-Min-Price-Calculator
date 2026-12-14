@@ -34,10 +34,14 @@ import { FollowedStocksDashboard } from './components/FollowedStocksDashboard';
 import { SuperTrendColorChangeModule } from './components/SuperTrendColorChangeModule';
 import { PdhPdlRejectionModule } from './components/PdhPdlRejectionModule';
 import { KillswitchModule } from './components/KillswitchModule';
+import { AiChatBacktester } from './components/AiChatBacktester';
+import { FiiDiiPredictorHub } from './components/FiiDiiPredictorHub';
+import { ModulePasswordGate } from './components/ModulePasswordGate';
 import { getDhanSecurityId, isIndexSymbol } from './data/dhanSecurityMap';
 import { INITIAL_STOCKS, StockItem } from './data/stocks';
 import { StockCalculated, DhanApiCredentials, TrendFilterType, FadedStockRecord, StockTradeJourney, IdealOptionTrade } from './types';
 import { calculateGann15Min } from './utils/gann';
+import { getCurrentIstClock } from './utils/superOrbBreak';
 import { is100PercentBullishMove, is100PercentBearishMove, get100PercentBullishFadeReason, get100PercentBearishFadeReason, detectHistorical100Fades } from './utils/rsiPullback';
 import { getStoredTradeJourneys, updateAllTradeJourneys, clearTradeJourneys } from './utils/tradeTracker';
 import { analyzeIdealOptionsAndStocks } from './utils/idealTradeAnalyzer';
@@ -216,7 +220,14 @@ export default function App() {
 
 
   // Active Dashboard View Tab
-  const [activeDashboardTab, setActiveDashboardTab] = useState<'cpr_scanner' | 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'bb_mean_reversal' | 'super_trend_color_change' | 'pdh_pdl' | 'killswitch'>('gann');
+  const [activeDashboardTab, setActiveDashboardTab] = useState<'cpr_scanner' | 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'bb_mean_reversal' | 'super_trend_color_change' | 'pdh_pdl' | 'killswitch' | 'ai_backtester' | 'fii_dii_prediction'>('gann');
+
+  const [isAiBacktesterUnlocked, setIsAiBacktesterUnlocked] = useState<boolean>(() => {
+    return sessionStorage.getItem('ai_backtester_module_unlocked') === 'true';
+  });
+  const [isFiiDiiUnlocked, setIsFiiDiiUnlocked] = useState<boolean>(() => {
+    return sessionStorage.getItem('fii_dii_module_unlocked') === 'true';
+  });
 
   // Followed Stocks State & 2-min Polling with Alarms
   const [followedSymbols, setFollowedSymbols] = useState<string[]>(() => {
@@ -299,6 +310,7 @@ export default function App() {
             bollingerMiddle: data.bollingerMiddle !== undefined ? data.bollingerMiddle : (stk.bollingerMiddle ?? null),
             bollingerLower: data.bollingerLower !== undefined ? data.bollingerLower : (stk.bollingerLower ?? null),
             rsiTimeline: data.rsiTimeline || stk.rsiTimeline,
+            priorRsiTail: data.priorRsiTail || stk.priorRsiTail,
             vwap: calc.vwap,
             candleTimestamp: data.candleTimestamp,
             fetchedDate: data.fetchedDate || stk.fetchedDate,
@@ -384,7 +396,7 @@ export default function App() {
   const [bulkProgress, setBulkProgress] = useState({ current: 0, total: 0 });
   const [notification, setNotification] = useState<{ type: 'success' | 'info' | 'error'; message: string } | null>(null);
 
-  // Auto-Fetch State (Default: 5 minutes, fetching 15m candles)
+  // Auto-Fetch State (Default: 5 minutes, with automatic 9:30-9:35 IST burst & post-9:30 faster cadence)
   const [autoFetchIntervalMinutes, setAutoFetchIntervalMinutes] = useState<number>(() => {
     const saved = localStorage.getItem('dhan_auto_fetch_interval_mins');
     return saved ? Number(saved) : 5;
@@ -392,11 +404,15 @@ export default function App() {
   const [isAutoFetchEnabled, setIsAutoFetchEnabled] = useState<boolean>(() => {
     return localStorage.getItem('dhan_auto_fetch_enabled') !== 'false';
   });
+  const [autoBoostPost930, setAutoBoostPost930] = useState<boolean>(() => {
+    return localStorage.getItem('dhan_auto_boost_post930') !== 'false';
+  });
   const [nextFetchSeconds, setNextFetchSeconds] = useState<number>(() => {
     const savedMins = localStorage.getItem('dhan_auto_fetch_interval_mins');
     return (savedMins ? Number(savedMins) : 5) * 60;
   });
   const [lastFetchTime, setLastFetchTime] = useState<string | null>(null);
+  const [activeAutoFetchMode, setActiveAutoFetchMode] = useState<'BURST_930' | 'POST_930_1M' | 'POST_930_2M' | 'STANDARD'>('STANDARD');
 
   const isBulkLoadingRef = useRef(isBulkLoading);
   isBulkLoadingRef.current = isBulkLoading;
@@ -404,7 +420,43 @@ export default function App() {
   const credentialsRef = useRef(credentials);
   credentialsRef.current = credentials;
 
+  const autoFetchIntervalMinutesRef = useRef(autoFetchIntervalMinutes);
+  autoFetchIntervalMinutesRef.current = autoFetchIntervalMinutes;
+
+  const autoBoostPost930Ref = useRef(autoBoostPost930);
+  autoBoostPost930Ref.current = autoBoostPost930;
+
+  const stocksRef = useRef(stocks);
+  stocksRef.current = stocks;
+
+  const triggered930BurstDateRef = useRef<string>('');
   const handleFetchAllRef = useRef<() => Promise<void>>(() => Promise.resolve());
+  const handleFastLiveSyncRef = useRef<() => Promise<void>>(() => Promise.resolve());
+
+  const getEffectiveAutoFetchConfig = () => {
+    const ist = getCurrentIstClock();
+    const isToday = !credentialsRef.current.date || credentialsRef.current.date === ist.dateStr;
+    const istMins = ist.totalMinutes;
+    const isSuperOrbBurst = isToday && istMins >= 570 && istMins <= 575;
+    const isMorningPost930 = isToday && autoBoostPost930Ref.current && istMins >= 576 && istMins <= 615;
+    const isIntradayPost930 = isToday && autoBoostPost930Ref.current && istMins > 615 && istMins <= 930;
+
+    let intervalSeconds = autoFetchIntervalMinutesRef.current * 60;
+    let modeLabel: 'BURST_930' | 'POST_930_1M' | 'POST_930_2M' | 'STANDARD' = 'STANDARD';
+
+    if (isSuperOrbBurst) {
+      intervalSeconds = Math.min(intervalSeconds, 45);
+      modeLabel = 'BURST_930';
+    } else if (isMorningPost930) {
+      intervalSeconds = Math.min(intervalSeconds, 60);
+      modeLabel = 'POST_930_1M';
+    } else if (isIntradayPost930) {
+      intervalSeconds = Math.min(intervalSeconds, 120);
+      modeLabel = 'POST_930_2M';
+    }
+
+    return { ist, isToday, intervalSeconds, modeLabel };
+  };
 
   // Auto-hide notification
   useEffect(() => {
@@ -599,7 +651,7 @@ export default function App() {
   };
 
   // Helper function to fetch single stock candle with retries
-  const fetchSingleStockCandle = async (stock: StockCalculated) => {
+  const fetchSingleStockCandle = async (stock: StockCalculated, options?: { skipMarketfeed?: boolean }) => {
     const secId = stock.securityId || getDhanSecurityId(stock.symbol);
 
     for (let attempt = 1; attempt <= 2; attempt++) {
@@ -613,7 +665,8 @@ export default function App() {
             securityId: secId,
             exchangeSegment: stock.exchangeSegment || credentials.segment || 'NSE_EQ',
             symbol: stock.symbol,
-            date: credentials.date
+            date: credentials.date,
+            skipMarketfeed: Boolean(options?.skipMarketfeed)
           })
         });
 
@@ -687,6 +740,8 @@ export default function App() {
         bollingerMiddle: data.bollingerMiddle !== undefined ? data.bollingerMiddle : (stock.bollingerMiddle ?? null),
         bollingerLower: data.bollingerLower !== undefined ? data.bollingerLower : (stock.bollingerLower ?? null),
         rsiTimeline: data.rsiTimeline || stock.rsiTimeline,
+        priorRsiTail: data.priorRsiTail || stock.priorRsiTail,
+        post930OneMinCandles: data.post930OneMinCandles || stock.post930OneMinCandles,
         vwap: calc.vwap,
         vwapStatus: calc.vwapStatus,
         candleTimestamp: data.candleTimestamp,
@@ -831,6 +886,8 @@ export default function App() {
                   bollingerMiddle: data.bollingerMiddle !== undefined ? data.bollingerMiddle : (stk.bollingerMiddle ?? null),
                   bollingerLower: data.bollingerLower !== undefined ? data.bollingerLower : (stk.bollingerLower ?? null),
                   rsiTimeline: data.rsiTimeline || stk.rsiTimeline,
+                  priorRsiTail: data.priorRsiTail || stk.priorRsiTail,
+                  post930OneMinCandles: data.post930OneMinCandles || stk.post930OneMinCandles,
                   vwap: calc.vwap,
                   vwapStatus: calc.vwapStatus,
                   candleTimestamp: data.candleTimestamp,
@@ -893,7 +950,7 @@ export default function App() {
 
     let bulkMarketFeed: Record<string, any> = {};
     try {
-      const todayStr = new Date().toISOString().split('T')[0];
+      const todayStr = getCurrentIstClock().dateStr;
       const isToday = !credentials.date || credentials.date === todayStr;
       
       if (isToday && stocks.length > 0) {
@@ -928,7 +985,7 @@ export default function App() {
       console.error("Failed to fetch bulk marketfeed", err);
     }
 
-    const CONCURRENCY = 3;
+    const CONCURRENCY = 5;
     let completed = 0;
     let authErrorOccurred = false;
 
@@ -943,7 +1000,8 @@ export default function App() {
       await Promise.all(
         chunk.map(async (stock) => {
           const secId = String(stock.securityId || getDhanSecurityId(stock.symbol));
-          const result = await fetchSingleStockCandle(stock);
+          const hasBulkFeed = Boolean(bulkMarketFeed[secId]);
+          const result = await fetchSingleStockCandle(stock, { skipMarketfeed: hasBulkFeed });
 
           let success = result.success && result.data;
           let data = result.data;
@@ -1013,6 +1071,8 @@ export default function App() {
                       bollingerMiddle: data.bollingerMiddle !== undefined ? data.bollingerMiddle : (s.bollingerMiddle ?? null),
                       bollingerLower: data.bollingerLower !== undefined ? data.bollingerLower : (s.bollingerLower ?? null),
                       rsiTimeline: data.rsiTimeline || s.rsiTimeline,
+                      priorRsiTail: data.priorRsiTail || s.priorRsiTail,
+                      post930OneMinCandles: data.post930OneMinCandles || s.post930OneMinCandles,
                       vwap: calc.vwap,
                       vwapStatus: calc.vwapStatus,
                       candleTimestamp: data.candleTimestamp,
@@ -1063,9 +1123,6 @@ export default function App() {
         })
       );
 
-      // Add a small delay between chunks to prevent Dhan API 429 rate limiting
-      await new Promise((r) => setTimeout(r, 150));
-
       if (authErrorOccurred) {
         setIsSettingsOpen(true);
         setNotification({
@@ -1076,28 +1133,154 @@ export default function App() {
         return;
       }
 
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      // Short delay between chunks to stay safely within Dhan API rate limits while keeping 9:30-9:35 sweeps fast
+      await new Promise((r) => setTimeout(r, 80));
     }
 
     setIsBulkLoading(false);
     const nowTimeStr = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     setLastFetchTime(nowTimeStr);
-    setNextFetchSeconds(autoFetchIntervalMinutes * 60);
+    const { intervalSeconds, modeLabel } = getEffectiveAutoFetchConfig();
+    setActiveAutoFetchMode(modeLabel);
+    setNextFetchSeconds(intervalSeconds);
     setNotification({
       type: 'success',
-      message: 'Completed fetching 15-minute candles for all stocks from Dhan API!'
+      message: modeLabel === 'BURST_930'
+        ? '⚡ 9:30–9:35 AM Super ORB sweep complete! Live 1m & 15m data updated.'
+        : 'Completed fetching 15-minute candles for all stocks from Dhan API!'
     });
   };
 
+  // Ultra-fast single-request live LTP/OHLC sync between full candle sweeps during 9:30-9:45 AM IST
+  const handleFastLivePriceSync = async () => {
+    if (isBulkLoadingRef.current || !credentialsRef.current.isConfigured) return;
+    const currentStocks = stocksRef.current;
+    if (!currentStocks || currentStocks.length === 0 || !currentStocks.some((s) => s.isFetched)) return;
+
+    const ist = getCurrentIstClock();
+    const isToday = !credentialsRef.current.date || credentialsRef.current.date === ist.dateStr;
+    if (!isToday) return;
+
+    try {
+      const instruments = currentStocks
+        .map((s) => {
+          const secId = s.securityId || getDhanSecurityId(s.symbol);
+          if (!secId) return null;
+          const isIdx = isIndexSymbol(s.symbol);
+          const seg = isIdx ? 'IDX_I' : (credentialsRef.current.segment || 'NSE_EQ');
+          return { symbol: s.symbol, securityId: secId, exchangeSegment: seg };
+        })
+        .filter(Boolean);
+
+      if (instruments.length === 0) return;
+
+      const res = await fetch('/api/dhan/bulk-marketfeed', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clientId: credentialsRef.current.clientId,
+          accessToken: credentialsRef.current.accessToken,
+          instruments,
+          exchangeSegment: credentialsRef.current.segment || 'NSE_EQ'
+        })
+      });
+      const data = await res.json().catch(() => null);
+      if (data?.status !== 'success' || !data?.data) return;
+
+      const bulkMarketFeed: Record<string, any> = {};
+      for (const segKey of Object.keys(data.data)) {
+        Object.assign(bulkMarketFeed, data.data[segKey]);
+      }
+
+      setStocks((prev) =>
+        prev.map((s) => {
+          if (!s.isFetched) return s;
+          const secId = String(s.securityId || getDhanSecurityId(s.symbol));
+          const feed = bulkMarketFeed[secId];
+          if (!feed) return s;
+
+          const openPrice = feed.ohlc?.open > 0 ? feed.ohlc.open : (s.openPrice ?? 0);
+          const closePrice = feed.last_price > 0 ? feed.last_price : (s.closePrice ?? openPrice);
+          const highPrice = feed.ohlc?.high > 0 ? Math.max(s.highPrice ?? 0, feed.ohlc.high) : (s.highPrice ?? closePrice);
+          const lowPrice = feed.ohlc?.low > 0 ? Math.min(s.lowPrice && s.lowPrice > 0 ? s.lowPrice : feed.ohlc.low, feed.ohlc.low) : (s.lowPrice ?? closePrice);
+          if (!openPrice || !closePrice) return s;
+
+          const calc = calculateGann15Min(
+            openPrice,
+            closePrice,
+            s.rsi ?? null,
+            s.vwap ?? null,
+            highPrice,
+            lowPrice,
+            0.001,
+            s.adx ?? null,
+            s.first15mHigh ?? null,
+            s.first15mLow ?? null,
+            s.symbol,
+            s.candleTimestamp ?? undefined
+          );
+
+          return {
+            ...s,
+            openPrice,
+            closePrice,
+            highPrice,
+            lowPrice,
+            previousClose: feed.ohlc?.close > 0 ? feed.ohlc.close : s.previousClose,
+            openCalc: calc.openCalc,
+            closeCalc: calc.closeCalc,
+            totalCalc: calc.totalCalc,
+            buyAbove: calc.buyAbove,
+            sellBelow: calc.sellBelow,
+            targetsUp: calc.targetsUp,
+            targetsDown: calc.targetsDown,
+            trend: calc.trend,
+            pctChange: calc.pctChange,
+            gannScore: calc.gannScore,
+            isOpenEqualLow: calc.isOpenEqualLow,
+            isOpenEqualHigh: calc.isOpenEqualHigh,
+            openLowDiffPct: calc.openLowDiffPct,
+            openHighDiffPct: calc.openHighDiffPct
+          };
+        })
+      );
+
+      setLastFetchTime(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+    } catch {
+      // Silent fallback on intermediate live price sync
+    }
+  };
+
   handleFetchAllRef.current = handleFetchAllDhan;
+  handleFastLiveSyncRef.current = handleFastLivePriceSync;
 
   const handleToggleAutoFetch = () => {
     setIsAutoFetchEnabled((prev) => {
       const next = !prev;
       localStorage.setItem('dhan_auto_fetch_enabled', String(next));
       if (next) {
-        setNextFetchSeconds(autoFetchIntervalMinutes * 60);
+        const { intervalSeconds, modeLabel } = getEffectiveAutoFetchConfig();
+        setActiveAutoFetchMode(modeLabel);
+        setNextFetchSeconds(intervalSeconds);
       }
+      return next;
+    });
+  };
+
+  const handleToggleAutoBoostPost930 = () => {
+    setAutoBoostPost930((prev) => {
+      const next = !prev;
+      localStorage.setItem('dhan_auto_boost_post930', String(next));
+      autoBoostPost930Ref.current = next;
+      const { intervalSeconds, modeLabel } = getEffectiveAutoFetchConfig();
+      setActiveAutoFetchMode(modeLabel);
+      setNextFetchSeconds((curr) => Math.min(curr, intervalSeconds));
+      setNotification({
+        type: 'info',
+        message: next
+          ? '⚡ Post-9:30 AM IST Auto-Boost ON (45s burst 9:30–9:35, 1m–2m auto refresh after 9:30)'
+          : 'Post-9:30 AM Auto-Boost paused (using standard manual interval)'
+      });
       return next;
     });
   };
@@ -1105,33 +1288,76 @@ export default function App() {
   const handleChangeAutoFetchInterval = (mins: number) => {
     setAutoFetchIntervalMinutes(mins);
     localStorage.setItem('dhan_auto_fetch_interval_mins', String(mins));
-    setNextFetchSeconds(mins * 60);
+    autoFetchIntervalMinutesRef.current = mins;
+    const { intervalSeconds, modeLabel } = getEffectiveAutoFetchConfig();
+    setActiveAutoFetchMode(modeLabel);
+    setNextFetchSeconds(intervalSeconds);
   };
 
-  // 15-Minute Auto-Fetch Interval Effect
+  // IST-Clock-Aware Auto-Fetch Interval Effect (with automatic 9:30-9:35 AM IST Super ORB burst & post-9:30 rapid refresh)
   useEffect(() => {
     if (!isAutoFetchEnabled) return;
 
     const intervalId = setInterval(() => {
+      const { ist, isToday, intervalSeconds, modeLabel } = getEffectiveAutoFetchConfig();
+      setActiveAutoFetchMode(modeLabel);
+
+      // Automatic immediate trigger at 09:30:04+ AM IST when entering the 9:30-9:35 Super ORB window
+      const inOpeningBurst = isToday && ist.totalMinutes >= 570 && ist.totalMinutes <= 575;
+      const canTriggerImmediate930 =
+        inOpeningBurst &&
+        (ist.totalMinutes > 570 || ist.seconds >= 4) &&
+        triggered930BurstDateRef.current !== ist.dateStr &&
+        credentialsRef.current.isConfigured &&
+        !isBulkLoadingRef.current;
+
+      if (canTriggerImmediate930) {
+        triggered930BurstDateRef.current = ist.dateStr;
+        setNextFetchSeconds(intervalSeconds);
+        setTimeout(() => {
+          if (credentialsRef.current.isConfigured && !isBulkLoadingRef.current) {
+            handleFetchAllRef.current();
+            setNotification({
+              type: 'info',
+              message: '🚀 9:30 AM IST Super ORB Burst started! Auto-fetching 1m & 15m data repeatedly until 9:35 AM...'
+            });
+          }
+        }, 0);
+        return;
+      }
+
       setNextFetchSeconds((prev) => {
-        if (prev <= 1) {
+        const clampedPrev = prev > intervalSeconds ? intervalSeconds : prev;
+
+        // Intermediate fast bulk-marketfeed live price pulse midway during 9:30-9:45 AM IST
+        if (isToday && ist.totalMinutes >= 570 && ist.totalMinutes <= 585 && clampedPrev === Math.floor(intervalSeconds / 2)) {
+          setTimeout(() => {
+            handleFastLiveSyncRef.current();
+          }, 0);
+        }
+
+        if (clampedPrev <= 1) {
           setTimeout(() => {
             if (credentialsRef.current.isConfigured && !isBulkLoadingRef.current) {
               handleFetchAllRef.current();
               setNotification({
                 type: 'info',
-                message: `⏱️ Auto-Fetch triggered (${autoFetchIntervalMinutes}m interval)! Updating 15m candles...`
+                message: modeLabel === 'BURST_930'
+                  ? '⚡ 9:30–9:35 IST Auto-Refresh: Updating Super ORB 1m & 15m signals...'
+                  : modeLabel === 'POST_930_1M' || modeLabel === 'POST_930_2M'
+                  ? `⚡ Post-9:30 Auto-Fetch triggered (${intervalSeconds}s cadence)!`
+                  : `⏱️ Auto-Fetch triggered (${autoFetchIntervalMinutes}m interval)! Updating 15m candles...`
               });
             }
           }, 0);
-          return autoFetchIntervalMinutes * 60;
+          return intervalSeconds;
         }
-        return prev - 1;
+        return clampedPrev - 1;
       });
     }, 1000);
 
     return () => clearInterval(intervalId);
-  }, [isAutoFetchEnabled, autoFetchIntervalMinutes]);
+  }, [isAutoFetchEnabled, autoFetchIntervalMinutes, autoBoostPost930]);
 
   // Add/edit manual stock entry
   const handleAddOrEditManualStock = (manualStock: StockCalculated) => {
@@ -1304,6 +1530,10 @@ export default function App() {
         onLock={() => {
           localStorage.removeItem('gann_app_access_code_unlocked');
           sessionStorage.removeItem('gann_app_access_code_unlocked');
+          sessionStorage.removeItem('ai_backtester_module_unlocked');
+          sessionStorage.removeItem('fii_dii_module_unlocked');
+          setIsAiBacktesterUnlocked(false);
+          setIsFiiDiiUnlocked(false);
           setIsUnlocked(false);
         }}
         activeDashboardTab={activeDashboardTab}
@@ -1314,6 +1544,9 @@ export default function App() {
         lastFetchTime={lastFetchTime}
         autoFetchIntervalMinutes={autoFetchIntervalMinutes}
         onChangeAutoFetchInterval={handleChangeAutoFetchInterval}
+        autoBoostPost930={autoBoostPost930}
+        onToggleAutoBoostPost930={handleToggleAutoBoostPost930}
+        activeAutoFetchMode={activeAutoFetchMode}
       />
 
       {/* Main Body */}
@@ -1612,6 +1845,42 @@ export default function App() {
             credentials={credentials}
             onOpenSettings={() => setIsSettingsOpen(true)}
           />
+        ) : activeDashboardTab === 'ai_backtester' ? (
+          /* ChatGPT-Style Dhan HQ CSV Backtester Module */
+          isAiBacktesterUnlocked ? (
+            <AiChatBacktester
+              watchlistStocks={stocks}
+              credentials={credentials}
+              onOpenSettings={() => setIsSettingsOpen(true)}
+              onSelectStockDetail={(s) => setSelectedDetailStock(s)}
+            />
+          ) : (
+            <ModulePasswordGate
+              moduleTitle="AI Backtester Access"
+              moduleDescription="Enter the 4-digit password to unlock the AI Chat Backtester module."
+              storageKey="ai_backtester_module_unlocked"
+              expectedPassword="3337"
+              accentColor="blue"
+              onUnlock={() => setIsAiBacktesterUnlocked(true)}
+            />
+          )
+        ) : activeDashboardTab === 'fii_dii_prediction' ? (
+          /* FII DII Prediction & Historical Backtest Module */
+          isFiiDiiUnlocked ? (
+            <FiiDiiPredictorHub
+              credentials={credentials}
+              onOpenSettings={() => setIsSettingsOpen(true)}
+            />
+          ) : (
+            <ModulePasswordGate
+              moduleTitle="FII / DII Prediction Access"
+              moduleDescription="Enter the 4-digit password to unlock the FII / DII Prediction & Trend Analyzer module."
+              storageKey="fii_dii_module_unlocked"
+              expectedPassword="3337"
+              accentColor="emerald"
+              onUnlock={() => setIsFiiDiiUnlocked(true)}
+            />
+          )
         ) : (
           /* Dedicated AI BTST & STBT Gap Prediction Hub */
           <BtstPredictionHub

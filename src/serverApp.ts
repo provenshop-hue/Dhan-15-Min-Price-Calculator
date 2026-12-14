@@ -3,6 +3,15 @@ import fs from 'fs';
 import path from 'path';
 import { GoogleGenAI } from '@google/genai';
 import { getDhanSecurityId, isIndexSymbol } from './data/dhanSecurityMap.js';
+import { parseNaturalLanguageBacktestQuery, runDhanBatchBacktest } from './serverBacktest.js';
+import {
+  analyzeFiiDiiCollectiveTrend,
+  fetchFiiDiiPredictionByDate,
+  fetchLatestFiiDiiPredictionWithDhan,
+  getIstGateStatus,
+  queryFiiDiiWithAiChat,
+  runFiiDiiHistoricalBacktest,
+} from './serverFiiDii.js';
 
 // Helper to parse IST Date (YYYY-MM-DD) and hours & minutes from Epoch / Unix timestamp or formatted string using Asia/Kolkata timezone
 function getISTDateTime(tsVal: any): { dateStr: string; hours: number; minutes: number } | null {
@@ -368,7 +377,51 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
       const exchangeSegment = isIndex ? 'IDX_I' : (req.body.exchangeSegment || 'NSE_EQ');
       const instrument = isIndex ? 'INDEX' : (exchangeSegment === 'NSE_FNO' ? 'FUTSTK' : 'EQUITY');
 
-      const targetDate = date || new Date().toISOString().split('T')[0];
+      const getTodayIstDateStr = (): string => {
+        try {
+          return new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Kolkata',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit'
+          }).format(new Date());
+        } catch {
+          return new Date(Date.now() + 19800 * 1000).toISOString().split('T')[0];
+        }
+      };
+
+      const targetDate = date || getTodayIstDateStr();
+
+      // Helper function to query Dhan Intraday 1-min Chart API in parallel for 9:15 & post-9:30 1m bars
+      async function fetch1mCandles(queryDate: string) {
+        try {
+          const payload1m = {
+            securityId: String(secId),
+            exchangeSegment,
+            instrument,
+            instrumentType: instrument,
+            fromDate: queryDate,
+            toDate: queryDate,
+            interval: '1'
+          };
+          const res1m = await fetch('https://api.dhan.co/v2/charts/intraday', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+              'client-id': clientId,
+              'access-token': accessToken,
+            },
+            body: JSON.stringify(payload1m),
+            signal: AbortSignal.timeout(8000)
+          });
+          const data1m = await res1m.json().catch(() => null);
+          return { ok: res1m.ok, data: data1m };
+        } catch (e) {
+          console.error('Failed to fetch 1m candle', String(e));
+          return { ok: false, data: null };
+        }
+      }
 
       // Helper function to query Dhan Intraday Chart API for a date range
       async function fetchDhanCandles(queryDate: string) {
@@ -465,8 +518,11 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
         return { ok: false, status: 500, data: { error: 'Dhan API request failed' } };
       }
 
-      // First attempt with targetDate
-      let result = await fetchDhanCandles(targetDate);
+      // Fetch 15m and 1m candles in parallel to minimize latency during 9:30-9:35 AM IST
+      const [result, oneMinResult] = await Promise.all([
+        fetchDhanCandles(targetDate),
+        fetch1mCandles(targetDate)
+      ]);
 
       // Handle Authentication / Token Errors immediately
       if (result.status === 401 || result.status === 403 || (result.data && (result.data.remarks?.includes('token') || result.data.remarks?.includes('client')))) {
@@ -571,55 +627,69 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
         };
         const getISTTime = getISTDateTime;
 
-        // Fetch 1-min data just for the 9:15-9:16 AM candle
-        let first1mO = null;
-        let first1mH = null;
-        let first1mL = null;
-        let first1mC = null;
-        
-        try {
-          const payload1m = {
-            securityId: String(secId),
-            exchangeSegment,
-            instrument,
-            instrumentType: instrument,
-            fromDate: foundDate,
-            toDate: foundDate,
-            interval: '1'
-          };
-          const res1m = await fetch('https://api.dhan.co/v2/charts/intraday', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Accept': 'application/json',
-              'client-id': clientId,
-              'access-token': accessToken,
-            },
-            body: JSON.stringify(payload1m),
-            signal: AbortSignal.timeout(8000)
-          });
-          const data1m = await res1m.json().catch(() => null);
-          if (res1m.ok && data1m?.open && data1m.open.length > 0) {
-            const tms = data1m.start_time || data1m.timestamp || data1m.t || data1m.time;
-            for (let i = 0; i < data1m.open.length; i++) {
-              const dtParsed = getISTDateTime(tms?.[i]);
-              if (dtParsed && dtParsed.hours === 9 && dtParsed.minutes === 15) {
-                first1mO = Number(data1m.open[i]);
-                first1mH = Number(data1m.high[i]);
-                first1mL = Number(data1m.low[i]);
-                first1mC = Number(data1m.close[i]);
-                break;
+        // Process 1-min data for the 9:15-9:16 AM candle, 9:15-9:29 fallback, AND post-9:30 1-min candles
+        let first1mO: number | null = null;
+        let first1mH: number | null = null;
+        let first1mL: number | null = null;
+        let first1mC: number | null = null;
+        const oneMin915To929Candles: Array<{ open: number; high: number; low: number; close: number; volume: number }> = [];
+        const post930OneMinCandles: Array<{
+          timeStr: string;
+          hours: number;
+          minutes: number;
+          open: number;
+          high: number;
+          low: number;
+          close: number;
+          volume: number;
+        }> = [];
+
+        const data1m = oneMinResult?.data;
+        if (oneMinResult?.ok && data1m?.open && Array.isArray(data1m.open) && data1m.open.length > 0) {
+          const tms = data1m.start_time || data1m.timestamp || data1m.t || data1m.time;
+          for (let i = 0; i < data1m.open.length; i++) {
+            const dtParsed = getISTDateTime(tms?.[i]);
+            const o1 = Number(data1m.open[i]) || 0;
+            const h1 = Number(data1m.high?.[i]) || 0;
+            const l1 = Number(data1m.low?.[i]) || 0;
+            const c1 = Number(data1m.close?.[i]) || 0;
+            const v1 = Number(data1m.volume?.[i] ?? data1m.v?.[i] ?? data1m.vol?.[i]) || 0;
+
+            if (dtParsed && dtParsed.hours === 9 && dtParsed.minutes === 15 && first1mO === null) {
+              first1mO = o1;
+              first1mH = h1;
+              first1mL = l1;
+              first1mC = c1;
+            }
+
+            if (dtParsed && (!dtParsed.dateStr || dtParsed.dateStr === foundDate)) {
+              const totalMins = dtParsed.hours * 60 + dtParsed.minutes;
+              if (totalMins >= 9 * 60 + 15 && totalMins < 9 * 60 + 30 && o1 > 0 && c1 > 0) {
+                oneMin915To929Candles.push({ open: o1, high: h1, low: l1, close: c1, volume: v1 });
+              }
+              if (totalMins >= 9 * 60 + 30 && o1 > 0 && c1 > 0) {
+                const ampm = dtParsed.hours >= 12 ? 'PM' : 'AM';
+                const displayH = dtParsed.hours % 12 === 0 ? 12 : dtParsed.hours % 12;
+                const displayM = dtParsed.minutes < 10 ? `0${dtParsed.minutes}` : dtParsed.minutes;
+                post930OneMinCandles.push({
+                  timeStr: `${displayH}:${displayM} ${ampm}`,
+                  hours: dtParsed.hours,
+                  minutes: dtParsed.minutes,
+                  open: Math.round(o1 * 100) / 100,
+                  high: Math.round(h1 * 100) / 100,
+                  low: Math.round(l1 * 100) / 100,
+                  close: Math.round(c1 * 100) / 100,
+                  volume: Math.round(v1)
+                });
               }
             }
-            if (first1mO === null) {
-                first1mO = Number(data1m.open[0]);
-                first1mH = Number(data1m.high[0]);
-                first1mL = Number(data1m.low[0]);
-                first1mC = Number(data1m.close[0]);
-            }
           }
-        } catch(e) {
-          console.error('Failed to fetch 1m candle', String(e));
+          if (first1mO === null) {
+            first1mO = Number(data1m.open[0]);
+            first1mH = Number(data1m.high[0]);
+            first1mL = Number(data1m.low[0]);
+            first1mC = Number(data1m.close[0]);
+          }
         }
 
         // Parse all returned candles into structured objects
@@ -677,7 +747,31 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
         }
 
         // Target session candles for foundDate (EXACT DATE ONLY)
-        const targetSessionCandles = candlesList.filter((c) => !c.dateStr || c.dateStr === foundDate);
+        let targetSessionCandles = candlesList.filter((c) => !c.dateStr || c.dateStr === foundDate);
+
+        // If 15m stream lags right after 09:30 AM IST, synthesize the 09:15 AM 15m candle from 1m 09:15-09:29 bars
+        if (targetSessionCandles.length === 0 && oneMin915To929Candles.length > 0) {
+          const synthOpen = oneMin915To929Candles[0].open;
+          const synthClose = oneMin915To929Candles[oneMin915To929Candles.length - 1].close;
+          const synthHigh = Math.max(...oneMin915To929Candles.map((x) => x.high));
+          const synthLow = Math.min(...oneMin915To929Candles.map((x) => x.low));
+          const synthVol = oneMin915To929Candles.reduce((acc, x) => acc + (x.volume || 0), 0);
+          const synthCandle = {
+            idx: candlesList.length,
+            open: Math.round(synthOpen * 100) / 100,
+            high: Math.round(synthHigh * 100) / 100,
+            low: Math.round(synthLow * 100) / 100,
+            close: Math.round(synthClose * 100) / 100,
+            volume: Math.round(synthVol),
+            dateStr: foundDate,
+            hours: 9,
+            minutes: 15,
+            timeStr: '9:15 AM'
+          };
+          candlesList.push(synthCandle);
+          targetSessionCandles = [synthCandle];
+        }
+
         const sessionCandles = targetSessionCandles;
 
         if (sessionCandles.length === 0) {
@@ -754,11 +848,11 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
         let accurateVolume = sessionTotalVol;
         let accuratePreviousClose = previousDayClose;
 
-        // Fetch real-time live LTP and true Day High/Low from Dhan Marketfeed API
-        const todayStr = new Date().toISOString().split('T')[0];
+        // Fetch real-time live LTP and true Day High/Low from Dhan Marketfeed API (skipped when bulk-marketfeed already fetched)
+        const todayStr = getTodayIstDateStr();
         const isCurrentSession = !date || date === todayStr || foundDate === todayStr;
 
-        if (isCurrentSession && clientId && accessToken) {
+        if (!req.body.skipMarketfeed && isCurrentSession && clientId && accessToken) {
           try {
             const feedPayload = {
               [exchangeSegment]: [Number(secId)]
@@ -850,14 +944,88 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
           return Math.round((100 - (100 / (1 + (avgGain / avgLoss)))) * 10) / 10;
         };
 
+        // Precompute RSI(14) & 14-period SMA of RSI across all multi-day candlesList
+        const allValidCloses = candlesList.map((x) => x.close).filter((x) => x > 0);
+        const rsiByCandleIdx: number[] = new Array(candlesList.length).fill(50);
+        const rsiSmaByCandleIdx: Array<number | null> = new Array(candlesList.length).fill(null);
+
+        if (allValidCloses.length > 0) {
+          const validRsiSeq: number[] = [];
+          let validSeen = 0;
+          let avgG = 0;
+          let avgL = 0;
+          let prevValidClose: number | null = null;
+          let initGainSum = 0;
+          let initLossSum = 0;
+
+          for (let ci = 0; ci < candlesList.length; ci++) {
+            const cl = candlesList[ci].close;
+            if (cl > 0) {
+              let rVal = 50;
+              if (validSeen === 0) {
+                rVal = 50;
+              } else if (validSeen < 14 && prevValidClose !== null) {
+                const diff = cl - prevValidClose;
+                if (diff >= 0) initGainSum += diff;
+                else initLossSum += Math.abs(diff);
+                const ag = initGainSum / validSeen;
+                const al = initLossSum / validSeen;
+                rVal = al === 0 ? (ag === 0 ? 50 : 100) : Math.round((100 - (100 / (1 + (ag / al)))) * 10) / 10;
+              } else if (validSeen === 14 && prevValidClose !== null) {
+                const diff = cl - prevValidClose;
+                if (diff >= 0) initGainSum += diff;
+                else initLossSum += Math.abs(diff);
+                avgG = initGainSum / 14;
+                avgL = initLossSum / 14;
+                rVal = avgL === 0 ? (avgG === 0 ? 50 : 100) : Math.round((100 - (100 / (1 + (avgG / avgL)))) * 10) / 10;
+              } else if (prevValidClose !== null) {
+                const diff = cl - prevValidClose;
+                const gain = diff >= 0 ? diff : 0;
+                const loss = diff < 0 ? Math.abs(diff) : 0;
+                avgG = (avgG * 13 + gain) / 14;
+                avgL = (avgL * 13 + loss) / 14;
+                rVal = avgL === 0 ? (avgG === 0 ? 50 : 100) : Math.round((100 - (100 / (1 + (avgG / avgL)))) * 10) / 10;
+              }
+              prevValidClose = cl;
+              validSeen++;
+              validRsiSeq.push(rVal);
+              rsiByCandleIdx[ci] = rVal;
+
+              if (validRsiSeq.length >= 14) {
+                const smaWin = validRsiSeq.slice(-14);
+                const smaSum = smaWin.reduce((acc, v) => acc + v, 0);
+                rsiSmaByCandleIdx[ci] = Math.round((smaSum / 14) * 100) / 100;
+              } else if (validRsiSeq.length >= 3) {
+                const smaSum = validRsiSeq.reduce((acc, v) => acc + v, 0);
+                rsiSmaByCandleIdx[ci] = Math.round((smaSum / validRsiSeq.length) * 100) / 100;
+              }
+            } else {
+              rsiByCandleIdx[ci] = validRsiSeq.length > 0 ? validRsiSeq[validRsiSeq.length - 1] : 50;
+              rsiSmaByCandleIdx[ci] = ci > 0 ? rsiSmaByCandleIdx[ci - 1] : null;
+            }
+          }
+        }
+
+        const firstSessionIdx = sessionCandles.length > 0 ? sessionCandles[0].idx : 0;
+        const priorStartIdx = Math.max(0, firstSessionIdx - 16);
+        const priorRsiTail = candlesList.slice(priorStartIdx, firstSessionIdx).map((pc) => ({
+          timeStr: pc.timeStr,
+          open: pc.open,
+          high: pc.high,
+          low: pc.low,
+          close: pc.close,
+          rsi: rsiByCandleIdx[pc.idx] ?? 50,
+          rsiSma: rsiSmaByCandleIdx[pc.idx] ?? null
+        }));
+
         const rsiTimeline = sessionCandles.map((c, idx) => {
           const closesUpToCandle = candlesList.slice(0, c.idx + 1).map((x) => x.close).filter((x) => x > 0);
-          const candleRsi = calcRsiForCloses(closesUpToCandle);
+          const candleRsi = rsiByCandleIdx[c.idx] ?? calcRsiForCloses(closesUpToCandle);
+          const candleRsiSma = rsiSmaByCandleIdx[c.idx] ?? null;
 
           let prevRsi = candleRsi;
           if (idx > 0) {
-            const prevCloses = candlesList.slice(0, sessionCandles[idx - 1].idx + 1).map((x) => x.close).filter((x) => x > 0);
-            prevRsi = calcRsiForCloses(prevCloses);
+            prevRsi = rsiByCandleIdx[sessionCandles[idx - 1].idx] ?? candleRsi;
           }
 
           const delta = Math.round((candleRsi - prevRsi) * 10) / 10;
@@ -911,6 +1079,7 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
             close: c.close,
             volume: vol,
             rsi: candleRsi,
+            rsiSma: candleRsiSma,
             stochasticK: stochK,
             bollingerUpper,
             bollingerMiddle,
@@ -1032,6 +1201,8 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
           bollingerLower,
           vwap: sessionVWAP,
           rsiTimeline,
+          priorRsiTail,
+          post930OneMinCandles,
           totalCandles: openCandles.length
         });
     } catch (err: any) {
@@ -2459,6 +2630,290 @@ Return ONLY a JSON array of objects with this schema:
     }
   });
 
+  // API Route: Parse ChatGPT-style backtest prompt into structured rules via Gemini
+  apiRouter.post('/backtest/parse-query', async (req, res) => {
+    try {
+      const { prompt, currentStrategy } = req.body || {};
+      if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
+        return res.status(400).json({ error: 'Please enter a strategy prompt to parse.' });
+      }
+      const parsed = await parseNaturalLanguageBacktestQuery(prompt.trim(), currentStrategy);
+      return res.json({ success: true, ...parsed });
+    } catch (err: any) {
+      const status = typeof err?.status === 'number' ? err.status : 500;
+      return res.status(status).json({
+        success: false,
+        error: err?.message || 'Failed to parse backtest strategy with Gemini AI.'
+      });
+    }
+  });
+
+  // API Route: Run Dhan HQ historical backtest over a batch of CSV stocks
+  apiRouter.post('/backtest/run', async (req, res) => {
+    try {
+      let { clientId, accessToken, exchangeSegment, stocks, strategy } = req.body || {};
+
+      const globalSettings = loadGlobalSettings();
+      if (!clientId && globalSettings.dhanCredentials?.clientId) {
+        clientId = globalSettings.dhanCredentials.clientId;
+      }
+      if (!accessToken && globalSettings.dhanCredentials?.accessToken) {
+        accessToken = globalSettings.dhanCredentials.accessToken;
+      }
+      if (!clientId && process.env.DHAN_CLIENT_ID) {
+        clientId = process.env.DHAN_CLIENT_ID;
+      }
+      if (!accessToken && process.env.DHAN_ACCESS_TOKEN) {
+        accessToken = process.env.DHAN_ACCESS_TOKEN;
+      }
+
+      if (!clientId || !accessToken) {
+        return res.status(401).json({
+          success: false,
+          error: 'Missing Dhan HQ credentials. Please configure Client ID and Access Token in Settings.'
+        });
+      }
+
+      if (!Array.isArray(stocks) || stocks.length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'No CSV stocks provided for backtesting.'
+        });
+      }
+
+      if (!strategy || typeof strategy !== 'object') {
+        return res.status(400).json({
+          success: false,
+          error: 'Missing backtest strategy configuration.'
+        });
+      }
+
+      const output = await runDhanBatchBacktest({
+        stocks,
+        strategy,
+        clientId: String(clientId),
+        accessToken: String(accessToken),
+        defaultSegment: String(exchangeSegment || 'NSE_EQ')
+      });
+
+      return res.json({
+        success: true,
+        ...output
+      });
+    } catch (err: any) {
+      const status = typeof err?.status === 'number' ? err.status : 500;
+      return res.status(status).json({
+        success: false,
+        error: err?.message || 'Dhan HQ backtest execution failed.'
+      });
+    }
+  });
+
+  // API Route: FII/DII Current IST Time & 8:00 PM IST Gate Status
+  apiRouter.get('/fii-dii/gate-status', (_req, res) => {
+    const gateStatus = getIstGateStatus();
+    return res.json({ success: true, gateStatus });
+  });
+
+  // API Route: Fetch Dhan HQ NIFTY + NSE FII/DII Cash & FII Index Futures (Enforces 8:00 PM IST Gate)
+  apiRouter.post('/fii-dii/fetch-latest', async (req, res) => {
+    try {
+      let { clientId, accessToken } = req.body || {};
+      const globalSettings = loadGlobalSettings();
+      if (!clientId && globalSettings.dhanCredentials?.clientId) {
+        clientId = globalSettings.dhanCredentials.clientId;
+      }
+      if (!accessToken && globalSettings.dhanCredentials?.accessToken) {
+        accessToken = globalSettings.dhanCredentials.accessToken;
+      }
+      if (!clientId && process.env.DHAN_CLIENT_ID) {
+        clientId = process.env.DHAN_CLIENT_ID;
+      }
+      if (!accessToken && process.env.DHAN_ACCESS_TOKEN) {
+        accessToken = process.env.DHAN_ACCESS_TOKEN;
+      }
+
+      const result = await fetchLatestFiiDiiPredictionWithDhan({
+        clientId: clientId ? String(clientId) : undefined,
+        accessToken: accessToken ? String(accessToken) : undefined,
+      });
+
+      return res.status(result.status).json({
+        success: result.success,
+        gated: result.gated,
+        gateStatus: result.gateStatus,
+        latest: result.latest,
+        error: result.error,
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        gateStatus: getIstGateStatus(),
+        error: err?.message || 'Failed to fetch FII/DII & Dhan HQ prediction data.',
+      });
+    }
+  });
+
+  // API Route: Look up a specific previous trading date from Calendar
+  apiRouter.post('/fii-dii/by-date', async (req, res) => {
+    try {
+      let { date, clientId, accessToken } = req.body || {};
+      const globalSettings = loadGlobalSettings();
+      if (!clientId && globalSettings.dhanCredentials?.clientId) {
+        clientId = globalSettings.dhanCredentials.clientId;
+      }
+      if (!accessToken && globalSettings.dhanCredentials?.accessToken) {
+        accessToken = globalSettings.dhanCredentials.accessToken;
+      }
+      if (!clientId && process.env.DHAN_CLIENT_ID) {
+        clientId = process.env.DHAN_CLIENT_ID;
+      }
+      if (!accessToken && process.env.DHAN_ACCESS_TOKEN) {
+        accessToken = process.env.DHAN_ACCESS_TOKEN;
+      }
+
+      const result = await fetchFiiDiiPredictionByDate({
+        date: String(date || ''),
+        clientId: clientId ? String(clientId) : undefined,
+        accessToken: accessToken ? String(accessToken) : undefined,
+      });
+
+      return res.status(result.status).json({
+        success: result.success,
+        gated: result.gated,
+        gateStatus: result.gateStatus,
+        latest: result.latest,
+        error: result.error,
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        gateStatus: getIstGateStatus(),
+        error: err?.message || 'Failed to fetch FII/DII data for selected calendar date.',
+      });
+    }
+  });
+
+  // API Route: Historical FII/DII + FII Index Futures + Next-Day NIFTY Backtest (7, 30, 90, 180 days)
+  apiRouter.post('/fii-dii/backtest', async (req, res) => {
+    try {
+      let { days = 30, clientId, accessToken } = req.body || {};
+      const globalSettings = loadGlobalSettings();
+      if (!clientId && globalSettings.dhanCredentials?.clientId) {
+        clientId = globalSettings.dhanCredentials.clientId;
+      }
+      if (!accessToken && globalSettings.dhanCredentials?.accessToken) {
+        accessToken = globalSettings.dhanCredentials.accessToken;
+      }
+      if (!clientId && process.env.DHAN_CLIENT_ID) {
+        clientId = process.env.DHAN_CLIENT_ID;
+      }
+      if (!accessToken && process.env.DHAN_ACCESS_TOKEN) {
+        accessToken = process.env.DHAN_ACCESS_TOKEN;
+      }
+
+      const result = await runFiiDiiHistoricalBacktest({
+        days: Number(days),
+        clientId: clientId ? String(clientId) : undefined,
+        accessToken: accessToken ? String(accessToken) : undefined,
+      });
+
+      return res.status(result.status).json({
+        success: result.success,
+        summary: result.summary,
+        rows: result.rows,
+        gateStatus: result.gateStatus,
+        error: result.error,
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        gateStatus: getIstGateStatus(),
+        error: err?.message || 'Failed to execute FII/DII historical backtest.',
+      });
+    }
+  });
+
+  // API Route: Natural-language AI Chat Query over 180-Day FII/DII Institutional History
+  apiRouter.post('/fii-dii/chat-query', async (req, res) => {
+    try {
+      let { prompt, history, clientId, accessToken } = req.body || {};
+      if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
+        return res.status(400).json({
+          success: false,
+          error: 'Please enter a question to query the FII/DII institutional history.',
+        });
+      }
+
+      const globalSettings = loadGlobalSettings();
+      if (!clientId && globalSettings.dhanCredentials?.clientId) {
+        clientId = globalSettings.dhanCredentials.clientId;
+      }
+      if (!accessToken && globalSettings.dhanCredentials?.accessToken) {
+        accessToken = globalSettings.dhanCredentials.accessToken;
+      }
+      if (!clientId && process.env.DHAN_CLIENT_ID) {
+        clientId = process.env.DHAN_CLIENT_ID;
+      }
+      if (!accessToken && process.env.DHAN_ACCESS_TOKEN) {
+        accessToken = process.env.DHAN_ACCESS_TOKEN;
+      }
+
+      const result = await queryFiiDiiWithAiChat({
+        prompt: prompt.trim(),
+        history: Array.isArray(history) ? history : undefined,
+        clientId: clientId ? String(clientId) : undefined,
+        accessToken: accessToken ? String(accessToken) : undefined,
+      });
+
+      const { status, ...payload } = result;
+      return res.status(status).json(payload);
+    } catch (err: any) {
+      const status = typeof err?.status === 'number' ? err.status : 500;
+      return res.status(status).json({
+        success: false,
+        error: err?.message || 'Failed to query FII/DII historical data with Gemini AI.',
+      });
+    }
+  });
+
+  // API Route: Collective Date / Week / Custom Range Trend Analyzer
+  apiRouter.post('/fii-dii/collective-analyze', async (req, res) => {
+    try {
+      let { mode = 'week', targetDate, fromDate, toDate, clientId, accessToken } = req.body || {};
+      const globalSettings = loadGlobalSettings();
+      if (!clientId && globalSettings.dhanCredentials?.clientId) {
+        clientId = globalSettings.dhanCredentials.clientId;
+      }
+      if (!accessToken && globalSettings.dhanCredentials?.accessToken) {
+        accessToken = globalSettings.dhanCredentials.accessToken;
+      }
+      if (!clientId && process.env.DHAN_CLIENT_ID) {
+        clientId = process.env.DHAN_CLIENT_ID;
+      }
+      if (!accessToken && process.env.DHAN_ACCESS_TOKEN) {
+        accessToken = process.env.DHAN_ACCESS_TOKEN;
+      }
+
+      const result = await analyzeFiiDiiCollectiveTrend({
+        mode: mode === 'date' || mode === 'week' ? mode : 'range',
+        targetDate: targetDate ? String(targetDate) : undefined,
+        fromDate: fromDate ? String(fromDate) : undefined,
+        toDate: toDate ? String(toDate) : undefined,
+        clientId: clientId ? String(clientId) : undefined,
+        accessToken: accessToken ? String(accessToken) : undefined,
+      });
+
+      const { status, ...payload } = result;
+      return res.status(status).json(payload);
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        gateStatus: getIstGateStatus(),
+        error: err?.message || 'Failed to analyze collective FII/DII trend.',
+      });
+    }
+  });
 
   // Mount API router on both /api and / (for serverless compatibility)
   app.use('/api', apiRouter);

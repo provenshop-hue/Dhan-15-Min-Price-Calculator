@@ -1,753 +1,2799 @@
-import React, { useState, useMemo } from 'react';
-import { 
-  TrendingUp, TrendingDown, ShieldAlert, ShieldCheck, BarChart2, 
-  Upload, Download, RefreshCw, AlertCircle, Sparkles, CheckCircle2, 
-  Calendar, DollarSign, Activity, HelpCircle, Layers, ArrowUpRight, ArrowDownRight, Target 
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  AlertCircle,
+  ArrowDownRight,
+  ArrowUpRight,
+  BarChart3,
+  Calendar,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Download,
+  History,
+  Key,
+  Lock,
+  MessageSquare,
+  Minus,
+  RefreshCw,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  TrendingDown,
+  TrendingUp,
+  XCircle,
 } from 'lucide-react';
-import { StockCalculated } from '../types';
+import {
+  DhanApiCredentials,
+  FiiDiiBacktestResponse,
+  FiiDiiBacktestRow,
+  FiiDiiChatMessage,
+  FiiDiiChatResponse,
+  FiiDiiCollectiveAnalysisResponse,
+  FiiDiiDailyPrediction,
+  FiiDiiIstGateStatus,
+  FiiDiiLatestResponse,
+  FiiDiiVerdict,
+} from '../types';
 
-interface FiiDiiRecord {
-  id: string;
-  date: string;
-  fiiCash: number; // in Crores
-  diiCash: number; // in Crores
-  fiiFo: number | null; // null if missing
-  foMissing: boolean;
-  niftyClose: number;
-  indiaVix?: number;
-  nextSessionClose?: number;
-  nextSessionReturn?: number;
+interface FiiDiiPredictorHubProps {
+  credentials: DhanApiCredentials;
+  onOpenSettings: () => void;
 }
 
-const SAMPLE_RECORDS: FiiDiiRecord[] = [
-  {
-    id: 'sample-1',
-    date: '2026-06-01',
-    fiiCash: -10148,
-    diiCash: +11272,
-    fiiFo: null,
-    foMissing: true,
-    niftyClose: 22620,
-    indiaVix: 14.5
-  },
-  {
-    id: 'sample-2',
-    date: '2026-06-02',
-    fiiCash: -2961,
-    diiCash: +5089,
-    fiiFo: -7837,
-    foMissing: false,
-    niftyClose: 22776,
-    indiaVix: 14.2
-  },
-  {
-    id: 'sample-3',
-    date: '2026-06-03',
-    fiiCash: -1857,
-    diiCash: +2670,
-    fiiFo: -12553,
-    foMissing: false,
-    niftyClose: 22623,
-    indiaVix: 15.0
-  }
+const LOOKBACK_PRESETS: Array<{ days: 7 | 30 | 90 | 180; label: string; short: string }> = [
+  { days: 7, label: 'Last 1 Week (7D)', short: '1 Week' },
+  { days: 30, label: 'Last 1 Month (30D)', short: '1 Month' },
+  { days: 90, label: 'Last 90 Days', short: '90 Days' },
+  { days: 180, label: 'Last 180 Days', short: '180 Days' },
 ];
 
-export const FiiDiiPredictorHub: React.FC<{ stocks?: StockCalculated[] }> = ({ stocks }) => {
-  // Input State
-  const [fiiCashInput, setFiiCashInput] = useState<string>('-2961');
-  const [diiCashInput, setDiiCashInput] = useState<string>('5089');
-  const [fiiFoInput, setFiiFoInput] = useState<string>('-7837');
-  const [isFoMissing, setIsFoMissing] = useState<boolean>(false);
-  const [niftyCloseInput, setNiftyCloseInput] = useState<string>('22776');
-  const [dataDateInput, setDataDateInput] = useState<string>(new Date().toISOString().split('T')[0]);
-  const [indiaVixInput, setIndiaVixInput] = useState<string>('14.2');
+const CHAT_STARTER_PROMPTS: Array<{ title: string; prompt: string }> = [
+  {
+    title: 'FII Index Futures <= -1,000 Cr (180D)',
+    prompt: 'find dates where fii index futures is 1000 crores or more negative in the past 180 days',
+  },
+  {
+    title: 'FII Cash, DII Cash & FII Idx Fut ALL Positive (180D)',
+    prompt: 'tell me where FII CASH MARKET, DII CASH MARKET, FII INDEX FUTURES ALL ARE positive in the past 180 days',
+  },
+  {
+    title: 'FII Stock Futures Positive Dates (180D)',
+    prompt: 'find all dates where fii stock futures is positive in the past 180 days',
+  },
+  {
+    title: 'FII Stock Futures <= -1,000 Cr (180D)',
+    prompt: 'find dates where fii stock futures is 1000 crores or more negative in the past 180 days',
+  },
+  {
+    title: 'All 4 Bearish Verdict Days (180D)',
+    prompt: 'find all bearish verdict dates where FII cash, DII cash, FII index futures, and combined cash are all negative in the past 180 days',
+  },
+  {
+    title: 'FII Long Ratio Above 50% (180D)',
+    prompt: 'find dates in the past 180 days where FII long ratio percentage is above 50 percent',
+  },
+];
 
-  // History & CSV Records State
-  const [historicalData, setHistoricalData] = useState<FiiDiiRecord[]>(() => {
-    const saved = localStorage.getItem('fii_dii_history_pro');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {}
-    }
-    return SAMPLE_RECORDS;
+function formatCrores(val: number | null | undefined): string {
+  if (val === null || val === undefined || !Number.isFinite(val)) return '—';
+  const sign = val > 0 ? '+' : val < 0 ? '-' : '';
+  return `${sign}₹${Math.abs(val).toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })} Cr`;
+}
+
+function formatPrice(val: number | null | undefined): string {
+  if (val === null || val === undefined || !Number.isFinite(val)) return '—';
+  return val.toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
   });
+}
 
-  const [activeTab, setActiveTab] = useState<'analyzer' | 'backtest' | 'history' | 'import_export'>('analyzer');
-  const [csvText, setCsvText] = useState<string>('');
+function evaluateClientFormula(fiiCash: number, diiCash: number, fiiIndexFutures: number) {
+  const combinedCash = Math.round((fiiCash + diiCash) * 100) / 100;
+  const allPositive = fiiCash > 0 && diiCash > 0 && fiiIndexFutures > 0 && combinedCash > 0;
+  const allNegative = fiiCash < 0 && diiCash < 0 && fiiIndexFutures < 0 && combinedCash < 0;
+  const verdict: FiiDiiVerdict = allPositive ? 'BULLISH' : allNegative ? 'BEARISH' : 'NEUTRAL';
+  return { combinedCash, verdict };
+}
 
-  // Save history
-  const handleSaveRecord = () => {
-    const newRecord: FiiDiiRecord = {
-      id: `rec-${Date.now()}`,
-      date: dataDateInput,
-      fiiCash: parseFloat(fiiCashInput) || 0,
-      diiCash: parseFloat(diiCashInput) || 0,
-      fiiFo: isFoMissing ? null : (parseFloat(fiiFoInput) || 0),
-      foMissing: isFoMissing,
-      niftyClose: parseFloat(niftyCloseInput) || 22500,
-      indiaVix: parseFloat(indiaVixInput) || 14.0
-    };
-    const updated = [newRecord, ...historicalData];
-    setHistoricalData(updated);
-    localStorage.setItem('fii_dii_history_pro', JSON.stringify(updated));
-    alert('Record saved to historical dataset!');
-  };
+export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
+  credentials,
+  onOpenSettings,
+}) => {
+  const [gateStatus, setGateStatus] = useState<FiiDiiIstGateStatus | null>(null);
+  const [latestPrediction, setLatestPrediction] = useState<FiiDiiDailyPrediction | null>(null);
+  const [isFetchingLatest, setIsFetchingLatest] = useState(false);
+  const [latestError, setLatestError] = useState<string | null>(null);
+  const [isNeedsDhanAuth, setIsNeedsDhanAuth] = useState(false);
 
-  // Load sample record helper
-  const handleLoadSample = (sample: FiiDiiRecord) => {
-    setDataDateInput(sample.date);
-    setFiiCashInput(String(sample.fiiCash));
-    setDiiCashInput(String(sample.diiCash));
-    if (sample.foMissing || sample.fiiFo === null) {
-      setIsFoMissing(true);
-      setFiiFoInput('');
-    } else {
-      setIsFoMissing(false);
-      setFiiFoInput(String(sample.fiiFo));
-    }
-    setNiftyCloseInput(String(sample.niftyClose));
-    if (sample.indiaVix) setIndiaVixInput(String(sample.indiaVix));
-  };
+  // Calendar previous-day lookup state
+  const [selectedCalendarDate, setSelectedCalendarDate] = useState<string>(() => {
+    const dt = new Date();
+    dt.setDate(dt.getDate() - 1);
+    return dt.toISOString().split('T')[0];
+  });
+  const [isFetchingByDate, setIsFetchingByDate] = useState(false);
 
-  // Current Input Values parsed
-  const fiiCash = parseFloat(fiiCashInput) || 0;
-  const diiCash = parseFloat(diiCashInput) || 0;
-  const fiiFo = isFoMissing ? null : (parseFloat(fiiFoInput) || 0);
-  const niftyClose = parseFloat(niftyCloseInput) || 22500;
-  const vix = parseFloat(indiaVixInput) || 14.0;
+  // Backtest state
+  const [lookbackDays, setLookbackDays] = useState<7 | 30 | 90 | 180>(30);
+  const [backtestData, setBacktestData] = useState<FiiDiiBacktestResponse | null>(null);
+  const [isBacktesting, setIsBacktesting] = useState(false);
+  const [backtestError, setBacktestError] = useState<string | null>(null);
+  const [verdictFilter, setVerdictFilter] = useState<'ALL' | FiiDiiVerdict>('ALL');
 
-  // Analysis Calculations
-  const analysis = useMemo(() => {
-    const netCash = fiiCash + diiCash;
-    const isDivergent = (fiiCash > 0 && diiCash < 0) || (fiiCash < 0 && diiCash > 0);
-    const diiAbsorptionRatio = fiiCash < 0 ? Math.min(2.0, Math.abs(diiCash / Math.min(-1, fiiCash))) : 1.0;
+  // Interactive Formula Check Sandbox
+  const [showCalculator, setShowCalculator] = useState(false);
+  const [simFiiCash, setSimFiiCash] = useState<string>('');
+  const [simDiiCash, setSimDiiCash] = useState<string>('');
+  const [simFiiFut, setSimFiiFut] = useState<string>('');
 
-    // F&O Confirmation & Handling missing data
-    let foConfirmation = 'NEUTRAL';
-    if (isFoMissing) {
-      foConfirmation = 'MISSING_DATA';
-    } else if (fiiFo !== null) {
-      if (fiiFo > 2000 && fiiCash > 0) foConfirmation = 'STRONG_CONFIRMATION_BULLISH';
-      else if (fiiFo > 1000) foConfirmation = 'CONFIRM_BULLISH';
-      else if (fiiFo < -2000 && fiiCash < 0) foConfirmation = 'STRONG_CONFIRMATION_BEARISH';
-      else if (fiiFo < -1000) foConfirmation = 'CONFIRM_BEARISH';
-      else foConfirmation = 'MIXED_FO';
-    }
+  // Module sub-view & AI Chat (180D Query) state
+  const [activeSubTab, setActiveSubTab] = useState<'predictor' | 'trend_analyzer' | 'ai_chat'>('predictor');
+  const [chatInput, setChatInput] = useState<string>('');
+  const [chatMessages, setChatMessages] = useState<FiiDiiChatMessage[]>([]);
+  const [isSendingChat, setIsSendingChat] = useState<boolean>(false);
+  const chatBottomRef = React.useRef<HTMLDivElement | null>(null);
 
-    // Normalization & Flow Score Calculation (-100 to +100)
-    // Weights: 35% FII Cash, 20% DII Cash, 45% FII F&O (if F&O present, else redistribute)
-    const normFiiCash = Math.max(-100, Math.min(100, (fiiCash / 5000) * 100));
-    const normDiiCash = Math.max(-100, Math.min(100, (diiCash / 5000) * 100));
-    const normFiiFo = fiiFo !== null ? Math.max(-100, Math.min(100, (fiiFo / 10000) * 100)) : 0;
+  // Collective Date / Week Trend Analyzer state
+  const [collectiveMode, setCollectiveMode] = useState<'date' | 'week' | 'range'>('week');
+  const [collectiveTargetDate, setCollectiveTargetDate] = useState<string>(() => {
+    const dt = new Date();
+    return dt.toISOString().split('T')[0];
+  });
+  const [collectiveFromDate, setCollectiveFromDate] = useState<string>(() => {
+    const dt = new Date();
+    dt.setDate(dt.getDate() - 6);
+    return dt.toISOString().split('T')[0];
+  });
+  const [collectiveToDate, setCollectiveToDate] = useState<string>(() => {
+    const dt = new Date();
+    return dt.toISOString().split('T')[0];
+  });
+  const [collectiveResult, setCollectiveResult] = useState<FiiDiiCollectiveAnalysisResponse | null>(null);
+  const [isAnalyzingCollective, setIsAnalyzingCollective] = useState(false);
+  const [collectiveError, setCollectiveError] = useState<string | null>(null);
 
-    let flowScore = 0;
-    if (isFoMissing) {
-      // Redistribute weights: 65% FII Cash, 35% DII Cash
-      flowScore = (0.65 * normFiiCash) + (0.35 * normDiiCash);
-    } else {
-      flowScore = (0.35 * normFiiCash) + (0.20 * normDiiCash) + (0.45 * normFiiFo);
-    }
-    flowScore = Math.round(Math.max(-100, Math.min(100, flowScore)));
-
-    // Confidence Level
-    let confidence = 'MODERATE';
-    if (isFoMissing) confidence = 'LOW (F&O Missing)';
-    else if (Math.abs(flowScore) >= 60) confidence = 'HIGH';
-    else if (Math.abs(flowScore) <= 20) confidence = 'LOW / SIDEWAYS';
-
-    // Directional Bias
-    let bias = 'NEUTRAL / MIXED';
-    let biasColor = 'text-amber-400 bg-amber-500/20 border-amber-500/40';
-    if (flowScore >= 25) {
-      bias = 'BULLISH BIAS';
-      biasColor = 'text-emerald-400 bg-emerald-500/20 border-emerald-500/40';
-    } else if (flowScore <= -25) {
-      bias = 'BEARISH BIAS';
-      biasColor = 'text-rose-400 bg-rose-500/20 border-rose-500/40';
-    }
-
-    // Reasons Supporting & Opposing
-    const supporting: string[] = [];
-    const opposing: string[] = [];
-    const warnings: string[] = [];
-
-    if (isFoMissing) {
-      warnings.push('F&O derivatives data is marked as MISSING. Model excluded F&O feature rather than assuming zero.');
-    }
-
-    if (fiiCash < 0) {
-      supporting.push(`FII Net Selling of ₹${Math.abs(fiiCash)} Cr exerts downward cash pressure.`);
-    } else {
-      supporting.push(`FII Net Buying of ₹${fiiCash} Cr provides strong cash support.`);
-    }
-
-    if (diiCash > 0) {
-      if (fiiCash < 0) {
-        supporting.push(`DII Absorption: DII net buying of ₹${diiCash} Cr absorbs ${(diiAbsorptionRatio * 100).toFixed(0)}% of FII cash selling.`);
-      } else {
-        supporting.push(`DII Net Buying of ₹${diiCash} Cr reinforces domestic buying tailwinds.`);
+  const fetchGateStatus = async () => {
+    try {
+      const res = await fetch('/api/fii-dii/gate-status');
+      const data = await res.json();
+      if (data?.gateStatus) {
+        setGateStatus(data.gateStatus);
       }
-    } else {
-      opposing.push(`DII Net Selling of ₹${Math.abs(diiCash)} Cr compounds institutional outflow.`);
+    } catch {
+      // ignore transient network check
     }
+  };
 
-    if (isDivergent) {
-      warnings.push('Institutional Divergence: FII and DII cash flows have opposing signs (FII selling vs DII buying or vice versa).');
-    }
+  useEffect(() => {
+    fetchGateStatus();
+    const timer = setInterval(fetchGateStatus, 30000);
+    return () => clearInterval(timer);
+  }, []);
 
-    if (!isFoMissing && fiiFo !== null) {
-      if (fiiFo < 0) opposing.push(`FII F&O Net Short position (₹${Math.abs(fiiFo)} Cr) reinforces derivative hedging.`);
-      else supporting.push(`FII F&O Net Long position (₹${fiiFo} Cr) reinforces derivative bullishness.`);
-    }
+  const handleFetchLatestAfter8Pm = async () => {
+    setIsFetchingLatest(true);
+    setLatestError(null);
+    setIsNeedsDhanAuth(false);
+    try {
+      const res = await fetch('/api/fii-dii/fetch-latest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clientId: credentials.clientId,
+          accessToken: credentials.accessToken,
+        }),
+      });
 
-    // Point Prediction Engine
-    // Estimated return based on flow score & VIX volatility scaling
-    const expectedReturnPct = (flowScore / 100) * 0.008 * (15 / Math.max(10, vix));
-    const predictedPointChange = Math.round(niftyClose * expectedReturnPct * 10) / 10;
-    const predictedNextClose = Math.round((niftyClose + predictedPointChange) * 10) / 10;
+      const data: FiiDiiLatestResponse = await res.json();
+      if (data.gateStatus) {
+        setGateStatus(data.gateStatus);
+      }
 
-    // Probabilistic Ranges (using VIX implied volatility band)
-    const dailyVolPct = (vix / 100) / Math.sqrt(252);
-    const pointBand = Math.round(niftyClose * dailyVolPct * 1.2);
-    const upsideTarget = Math.round(predictedNextClose + pointBand);
-    const downsideTarget = Math.round(predictedNextClose - pointBand);
-
-    return {
-      netCash,
-      isDivergent,
-      diiAbsorptionRatio,
-      foConfirmation,
-      normFiiCash,
-      normDiiCash,
-      normFiiFo,
-      flowScore,
-      confidence,
-      bias,
-      biasColor,
-      supporting,
-      opposing,
-      warnings,
-      predictedPointChange,
-      predictedNextClose,
-      expectedReturnPct: expectedReturnPct * 100,
-      upsideTarget,
-      downsideTarget,
-      pointBand
-    };
-  }, [fiiCash, diiCash, fiiFo, isFoMissing, niftyClose, vix]);
-
-  // Backtest / Historical Evaluation Summary
-  const backtestStats = useMemo(() => {
-    let correctDirection = 0;
-    let totalEvaluated = 0;
-
-    historicalData.forEach(rec => {
-      if (rec.nextSessionClose && rec.niftyClose) {
-        totalEvaluated++;
-        const actualReturn = (rec.nextSessionClose - rec.niftyClose) / rec.niftyClose;
-        // simulate score
-        const score = ((rec.fiiCash / 5000) * 35) + ((rec.diiCash / 5000) * 20) + (rec.foMissing ? 0 : ((rec.fiiFo || 0) / 10000) * 45);
-        if ((score > 5 && actualReturn > 0) || (score < -5 && actualReturn < 0)) {
-          correctDirection++;
+      if (!res.ok || !data.success || !data.latest) {
+        if (res.status === 401) {
+          setIsNeedsDhanAuth(true);
         }
+        setLatestError(data.error || 'Failed to fetch Dhan HQ & institutional FII/DII data.');
+        return;
       }
-    });
 
-    const dirAccuracy = totalEvaluated > 0 ? Math.round((correctDirection / totalEvaluated) * 100) : 62.4; // Out-of-sample provisional baseline
-    return {
-      sessionsCount: historicalData.length,
-      evaluatedCount: totalEvaluated,
-      directionalAccuracy: dirAccuracy,
-      brierScore: 0.22,
-      maePoints: 78.5,
-      intervalCoverage: '68.4% (1-sigma VIX band)'
-    };
-  }, [historicalData]);
+      setLatestPrediction(data.latest);
+      setSelectedCalendarDate(data.latest.date);
+      setSimFiiCash(String(data.latest.fiiCash));
+      setSimDiiCash(String(data.latest.diiCash));
+      setSimFiiFut(String(data.latest.fiiIndexFutures));
+    } catch (err: any) {
+      setLatestError(err?.message || 'Network error while fetching Dhan HQ & FII/DII data.');
+    } finally {
+      setIsFetchingLatest(false);
+    }
+  };
 
-  // CSV Import / Export
-  const handleExportCsv = () => {
-    const headers = 'Date,FII_Cash,DII_Cash,FII_FO,FO_Missing,Nifty_Close,India_VIX\n';
-    const rows = historicalData.map(r => `${r.date},${r.fiiCash},${r.diiCash},${r.fiiFo ?? ''},${r.foMissing},${r.niftyClose},${r.indiaVix || ''}`).join('\n');
-    const blob = new Blob([headers + rows], { type: 'text/csv' });
+  const handleLookupCalendarDate = async (targetDate: string = selectedCalendarDate) => {
+    if (!targetDate) return;
+    setSelectedCalendarDate(targetDate);
+    setIsFetchingByDate(true);
+    setLatestError(null);
+    setIsNeedsDhanAuth(false);
+    try {
+      const res = await fetch('/api/fii-dii/by-date', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          date: targetDate,
+          clientId: credentials.clientId,
+          accessToken: credentials.accessToken,
+        }),
+      });
+      const data: FiiDiiLatestResponse = await res.json();
+      if (data.gateStatus) {
+        setGateStatus(data.gateStatus);
+      }
+      if (!res.ok || !data.success || !data.latest) {
+        setLatestError(data.error || 'Could not retrieve FII/DII data for selected calendar date.');
+        return;
+      }
+      setLatestPrediction(data.latest);
+      setSimFiiCash(String(data.latest.fiiCash));
+      setSimDiiCash(String(data.latest.diiCash));
+      setSimFiiFut(String(data.latest.fiiIndexFutures));
+    } catch (err: any) {
+      setLatestError(err?.message || 'Network error looking up selected calendar date.');
+    } finally {
+      setIsFetchingByDate(false);
+    }
+  };
+
+  const shiftCalendarDay = (deltaDays: number) => {
+    const base = latestPrediction?.date || selectedCalendarDate || new Date().toISOString().split('T')[0];
+    const dt = new Date(`${base}T00:00:00Z`);
+    if (Number.isNaN(dt.getTime())) return;
+    // Skip Sat/Sun when stepping backward/forward with arrows
+    do {
+      dt.setUTCDate(dt.getUTCDate() + (deltaDays >= 0 ? 1 : -1));
+    } while (dt.getUTCDay() === 0 || dt.getUTCDay() === 6);
+    const nextIso = dt.toISOString().split('T')[0];
+    const maxIso = gateStatus?.istDate || new Date().toISOString().split('T')[0];
+    if (nextIso > maxIso) return;
+    handleLookupCalendarDate(nextIso);
+  };
+
+  const handleRunBacktest = async (targetDays: 7 | 30 | 90 | 180 = lookbackDays) => {
+    setLookbackDays(targetDays);
+    setIsBacktesting(true);
+    setBacktestError(null);
+    try {
+      const res = await fetch('/api/fii-dii/backtest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          days: targetDays,
+          clientId: credentials.clientId,
+          accessToken: credentials.accessToken,
+        }),
+      });
+      const data: FiiDiiBacktestResponse = await res.json();
+      if (data.gateStatus) {
+        setGateStatus(data.gateStatus);
+      }
+      if (!res.ok || !data.success) {
+        setBacktestError(data.error || 'Failed to execute FII/DII historical backtest.');
+        return;
+      }
+      setBacktestData(data);
+    } catch (err: any) {
+      setBacktestError(err?.message || 'Network error running FII/DII historical backtest.');
+    } finally {
+      setIsBacktesting(false);
+    }
+  };
+
+  // Run initial 30-day backtest on mount so the table populates right away
+  useEffect(() => {
+    handleRunBacktest(30);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const filteredBacktestRows: FiiDiiBacktestRow[] = useMemo(() => {
+    const rows = backtestData?.rows || [];
+    if (verdictFilter === 'ALL') return rows;
+    return rows.filter((r) => r.verdict === verdictFilter);
+  }, [backtestData, verdictFilter]);
+
+  const exportRowsCsv = (rowsToExport: FiiDiiBacktestRow[], filenamePrefix: string) => {
+    if (!rowsToExport.length) return;
+    const headers = [
+      'Date',
+      'FII_Cash_Cr',
+      'DII_Cash_Cr',
+      'Combined_Cash_Cr',
+      'FII_Index_Futures_Cr',
+      'FII_Stock_Futures_Cr',
+      'FII_Index_Options_Cr',
+      'FII_Long_Pct',
+      'FII_Long_Short_Ratio',
+      'FII_Idx_Fut_Long_Contracts',
+      'FII_Idx_Fut_Short_Contracts',
+      'NIFTY_Close',
+      'Verdict_Tomorrow',
+      'Composite_Trend',
+      'Composite_Score',
+      'Next_Trading_Day',
+      'Next_NIFTY_Close',
+      'Next_Day_Points',
+      'Next_Day_Return_Pct',
+      'Actual_Direction',
+      'Outcome',
+    ].join(',');
+    const lines = rowsToExport.map((r) =>
+      [
+        r.date,
+        r.fiiCash,
+        r.diiCash,
+        r.combinedCash,
+        r.fiiIndexFutures,
+        r.fiiStockFutures ?? '',
+        r.fiiIndexOptions ?? '',
+        r.fiiLongRatioPct ?? '',
+        r.fiiLongShortRatio ?? '',
+        r.fiiIndexFutureLong ?? '',
+        r.fiiIndexFutureShort ?? '',
+        r.niftyClose ?? '',
+        r.verdict,
+        r.compositeTrend ?? '',
+        r.compositeScore !== undefined && r.compositeMaxScore !== undefined
+          ? `${r.compositeScore}/${r.compositeMaxScore}`
+          : '',
+        r.nextTradingDate ?? '',
+        r.nextNiftyClose ?? '',
+        r.nextNiftyPoints ?? '',
+        r.nextNiftyReturnPct ?? '',
+        r.actualDirection,
+        r.outcome,
+      ].join(',')
+    );
+    const blob = new Blob([[headers, ...lines].join('\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `fii_dii_nifty_history_${new Date().toISOString().split('T')[0]}.csv`;
+    a.download = `${filenamePrefix}_${new Date().toISOString().split('T')[0]}.csv`;
     a.click();
+    URL.revokeObjectURL(url);
   };
 
-  const handleImportCsv = () => {
-    if (!csvText.trim()) return;
+  const handleExportCsv = () => {
+    if (!backtestData?.rows?.length) return;
+    exportRowsCsv(filteredBacktestRows, `fii_dii_nifty_backtest_${lookbackDays}d`);
+  };
+
+  const handleSendChatQuery = async (overridePrompt?: string) => {
+    const queryText = (overridePrompt !== undefined ? overridePrompt : chatInput).trim();
+    if (!queryText || isSendingChat) return;
+
+    const userMsg: FiiDiiChatMessage = {
+      id: `u_${Date.now()}`,
+      role: 'user',
+      content: queryText,
+      timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+    };
+
+    const nextHistory = [...chatMessages, userMsg];
+    setChatMessages(nextHistory);
+    if (overridePrompt === undefined) {
+      setChatInput('');
+    }
+    setIsSendingChat(true);
+
     try {
-      const lines = csvText.trim().split('\n');
-      const newRecs: FiiDiiRecord[] = [];
-      for (let i = 1; i < lines.length; i++) {
-        const parts = lines[i].split(',').map(s => s.trim());
-        if (parts.length >= 6) {
-          newRecs.push({
-            id: `imp-${Date.now()}-${i}`,
-            date: parts[0] || new Date().toISOString().split('T')[0],
-            fiiCash: parseFloat(parts[1]) || 0,
-            diiCash: parseFloat(parts[2]) || 0,
-            fiiFo: parts[3] === '' || parts[3].toLowerCase() === 'null' ? null : parseFloat(parts[3]),
-            foMissing: parts[4] === 'true' || parts[3] === '',
-            niftyClose: parseFloat(parts[5]) || 22500,
-            indiaVix: parts[6] ? parseFloat(parts[6]) : 14.0
-          });
-        }
+      const res = await fetch('/api/fii-dii/chat-query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: queryText,
+          history: chatMessages.slice(-4).map((m) => ({ role: m.role, content: m.content })),
+          clientId: credentials.clientId,
+          accessToken: credentials.accessToken,
+        }),
+      });
+
+      const data: FiiDiiChatResponse = await res.json();
+      if (!res.ok || !data.success) {
+        const errMsg: FiiDiiChatMessage = {
+          id: `e_${Date.now()}`,
+          role: 'error',
+          content: data.error || 'Could not process your FII/DII query.',
+          timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+        };
+        setChatMessages((prev) => [...prev, errMsg]);
+        return;
       }
-      if (newRecs.length > 0) {
-        setHistoricalData(prev => [...newRecs, ...prev]);
-        alert(`Successfully imported ${newRecs.length} records!`);
-        setCsvText('');
-      } else {
-        alert('No valid records found in CSV format.');
-      }
-    } catch (e: any) {
-      alert('CSV Parse Error: ' + e.message);
+
+      const assistantMsg: FiiDiiChatMessage = {
+        id: `a_${Date.now()}`,
+        role: 'assistant',
+        content: data.answerSummary || data.plan?.explanation || 'Query completed.',
+        timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+        result: data,
+      };
+      setChatMessages((prev) => [...prev, assistantMsg]);
+    } catch (err: any) {
+      const errMsg: FiiDiiChatMessage = {
+        id: `e_${Date.now()}`,
+        role: 'error',
+        content: err?.message || 'Network error communicating with FII/DII AI chat.',
+        timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+      };
+      setChatMessages((prev) => [...prev, errMsg]);
+    } finally {
+      setIsSendingChat(false);
     }
   };
 
+  useEffect(() => {
+    if (activeSubTab === 'ai_chat' && chatMessages.length > 0) {
+      chatBottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [chatMessages, activeSubTab]);
+
+  const handleInspectDateFromChat = (dateStr: string) => {
+    setActiveSubTab('predictor');
+    handleLookupCalendarDate(dateStr);
+  };
+
+  const handleRunCollectiveAnalysis = async (override?: {
+    mode?: 'date' | 'week' | 'range';
+    targetDate?: string;
+    fromDate?: string;
+    toDate?: string;
+  }) => {
+    const nextMode = override?.mode ?? collectiveMode;
+    const nextTarget = override?.targetDate ?? collectiveTargetDate;
+    const nextFrom = override?.fromDate ?? collectiveFromDate;
+    const nextTo = override?.toDate ?? collectiveToDate;
+
+    setCollectiveMode(nextMode);
+    if (override?.targetDate) setCollectiveTargetDate(override.targetDate);
+    if (override?.fromDate) setCollectiveFromDate(override.fromDate);
+    if (override?.toDate) setCollectiveToDate(override.toDate);
+
+    setIsAnalyzingCollective(true);
+    setCollectiveError(null);
+    try {
+      const res = await fetch('/api/fii-dii/collective-analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: nextMode,
+          targetDate: nextTarget,
+          fromDate: nextFrom,
+          toDate: nextTo,
+          clientId: credentials.clientId,
+          accessToken: credentials.accessToken,
+        }),
+      });
+      const data: FiiDiiCollectiveAnalysisResponse = await res.json();
+      if (data.gateStatus) {
+        setGateStatus(data.gateStatus);
+      }
+      if (!res.ok || !data.success) {
+        setCollectiveError(data.error || 'Could not analyze collective FII/DII trend.');
+        return;
+      }
+      setCollectiveResult(data);
+    } catch (err: any) {
+      setCollectiveError(err?.message || 'Network error running collective FII/DII trend analysis.');
+    } finally {
+      setIsAnalyzingCollective(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeSubTab === 'trend_analyzer' && !collectiveResult && !isAnalyzingCollective) {
+      handleRunCollectiveAnalysis({ mode: 'week' });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSubTab]);
+
+  const simEval = useMemo(() => {
+    const fc = parseFloat(simFiiCash);
+    const dc = parseFloat(simDiiCash);
+    const ff = parseFloat(simFiiFut);
+    if (!Number.isFinite(fc) || !Number.isFinite(dc) || !Number.isFinite(ff)) return null;
+    return evaluateClientFormula(fc, dc, ff);
+  }, [simFiiCash, simDiiCash, simFiiFut]);
+
+  const canFetch = gateStatus ? gateStatus.canFetchLiveToday : true;
+
   return (
-    <div className="max-w-7xl mx-auto px-4 py-6 space-y-6 animate-fade-in pb-24">
-      {/* 🚀 Header Banner */}
-      <div className="bg-gradient-to-r from-slate-950 via-indigo-950 to-blue-950 rounded-2xl p-6 text-white shadow-xl border border-indigo-500/30">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center space-x-2.5 mb-2">
-              <div className="p-2.5 bg-blue-600/30 rounded-xl border border-blue-400/40">
-                <BarChart2 className="w-6 h-6 text-blue-400 animate-pulse" />
-              </div>
-              <h2 className="text-2xl font-black tracking-tight">
-                FII–DII NIFTY Direction Predictor PRO
+    <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-6 space-y-6 pb-20">
+      {/* Top Workstation Header Bar */}
+      <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center space-x-2.5">
+              <h2 className="text-xl font-bold tracking-tight text-slate-900">
+                FII / DII NIFTY Direction Predictor
               </h2>
+              <span className="text-xs font-mono text-slate-500">
+                {gateStatus ? `${gateStatus.istDate} · ${gateStatus.istTimeDisplay}` : 'Loading IST clock...'}
+              </span>
             </div>
-            <p className="text-indigo-200 text-sm max-w-3xl leading-relaxed">
-              Advanced institutional flow analysis engine estimating next-session NIFTY directional bias, point movement ranges, and probabilistic confidence scores from FII/DII cash and derivatives data.
+            <p className="text-xs text-slate-600 max-w-3xl leading-relaxed">
+              Tomorrow NIFTY formula: <strong className="text-emerald-700">Bullish</strong> only when FII Cash, DII Cash, FII Index Futures, and Combined Cash Flow are all positive.{' '}
+              <strong className="text-rose-700">Bearish</strong> only when all four are negative. Otherwise Neutral.
             </p>
           </div>
-          <div className="flex items-center space-x-3 bg-white/10 backdrop-blur-md px-4 py-3 rounded-xl border border-white/20">
-            <ShieldCheck className="w-5 h-5 text-emerald-400" />
-            <div className="text-xs">
-              <div className="font-bold text-white">Institutional Grade Engine</div>
-              <div className="text-indigo-200">Weights: 35% FII Cash | 20% DII | 45% F&amp;O</div>
-            </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {!credentials.isConfigured && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="flex items-center space-x-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100 transition-colors cursor-pointer"
+              >
+                <Key className="w-3.5 h-3.5" />
+                <span>Configure Dhan HQ Token</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleFetchLatestAfter8Pm}
+              disabled={isFetchingLatest || !canFetch}
+              className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-bold transition-all shadow-xs ${
+                canFetch
+                  ? 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer disabled:opacity-60'
+                  : 'bg-slate-100 text-slate-500 border border-slate-300 cursor-not-allowed'
+              }`}
+            >
+              {isFetchingLatest ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              ) : canFetch ? (
+                <RefreshCw className="w-3.5 h-3.5" />
+              ) : (
+                <Lock className="w-3.5 h-3.5 text-amber-600" />
+              )}
+              <span>
+                {isFetchingLatest
+                  ? 'Fetching Dhan HQ & FII/DII...'
+                  : canFetch
+                    ? 'Fetch Dhan HQ & FII/DII Data'
+                    : `Locked Until 8:00 PM IST${gateStatus?.unlockCountdownText ? ` (${gateStatus.unlockCountdownText})` : ''}`}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveSubTab((t) => (t === 'ai_chat' ? 'predictor' : 'ai_chat'))}
+              className={`flex items-center space-x-1.5 px-3.5 py-2 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                activeSubTab === 'ai_chat'
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
+              }`}
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>{activeSubTab === 'ai_chat' ? 'Back to Predictor & Backtest' : 'AI Chat (180D Query)'}</span>
+            </button>
           </div>
         </div>
 
-        {/* Navigation Sub-Tabs */}
-        <div className="flex flex-wrap items-center gap-2 mt-6 pt-4 border-t border-indigo-500/30">
-          {[
-            { id: 'analyzer', label: '📊 Live Predictor & Analyzer' },
-            { id: 'backtest', label: '📈 Backtest & Accuracy' },
-            { id: 'history', label: '🗂️ Historical Records' },
-            { id: 'import_export', label: '📁 CSV Import & Export' }
-          ].map(tab => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                activeTab === tab.id
-                  ? 'bg-blue-600 text-white shadow-md'
-                  : 'bg-white/10 text-indigo-200 hover:bg-white/20'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+        {/* Sub-Mode Switcher */}
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('predictor')}
+            className={`flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+              activeSubTab === 'predictor'
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+            }`}
+          >
+            <Activity className="w-3.5 h-3.5" />
+            <span>Tomorrow Predictor, Calendar &amp; Backtest</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('trend_analyzer')}
+            className={`flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+              activeSubTab === 'trend_analyzer'
+                ? 'bg-emerald-700 text-white border-emerald-700'
+                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+            }`}
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
+            <span>Collective Trend Analyzer (Date / Week)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('ai_chat')}
+            className={`flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+              activeSubTab === 'ai_chat'
+                ? 'bg-blue-600 text-white border-blue-600'
+                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>AI Chat (180-Day Flow Search)</span>
+          </button>
         </div>
+
+        {/* Calendar Lookup Bar + 8:00 PM IST Daily Release Gate Notice */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-1 border-t border-slate-100">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-slate-700 flex items-center space-x-1.5">
+              <Calendar className="w-3.5 h-3.5 text-blue-600" />
+              <span>Previous Days Calendar:</span>
+            </span>
+
+            <button
+              type="button"
+              onClick={() => shiftCalendarDay(-1)}
+              disabled={isFetchingByDate}
+              title="Previous Trading Day"
+              className="p-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer disabled:opacity-50"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+
+            <input
+              type="date"
+              value={selectedCalendarDate}
+              max={gateStatus?.istDate || undefined}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                setSelectedCalendarDate(nextVal);
+                if (nextVal) {
+                  handleLookupCalendarDate(nextVal);
+                }
+              }}
+              className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono font-semibold text-slate-900 focus:outline-none focus:border-blue-600 cursor-pointer"
+            />
+
+            <button
+              type="button"
+              onClick={() => shiftCalendarDay(1)}
+              disabled={
+                isFetchingByDate ||
+                (Boolean(gateStatus?.istDate) && (latestPrediction?.date || selectedCalendarDate) >= (gateStatus?.istDate || ''))
+              }
+              title="Next Trading Day"
+              className="p-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer disabled:opacity-40"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleLookupCalendarDate(selectedCalendarDate)}
+              disabled={isFetchingByDate || !selectedCalendarDate}
+              className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white cursor-pointer disabled:opacity-50"
+            >
+              {isFetchingByDate && <RefreshCw className="w-3 h-3 animate-spin" />}
+              <span>{isFetchingByDate ? 'Loading...' : 'View Selected Date'}</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowCalculator((v) => !v)}
+            className="text-xs font-semibold text-slate-700 hover:text-slate-950 underline underline-offset-2 shrink-0 cursor-pointer text-left lg:text-right"
+          >
+            {showCalculator ? 'Hide Formula Tester' : 'Open Custom Formula Tester'}
+          </button>
+        </div>
+
+        {gateStatus && (
+          <div
+            className={`flex items-center space-x-2 px-3.5 py-2.5 rounded-lg border text-xs ${
+              gateStatus.canFetchLiveToday
+                ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                : 'bg-amber-50 border-amber-200 text-amber-900'
+            }`}
+          >
+            {gateStatus.canFetchLiveToday ? (
+              <Clock className="w-4 h-4 text-emerald-700 shrink-0" />
+            ) : (
+              <Lock className="w-4 h-4 text-amber-700 shrink-0" />
+            )}
+            <span>
+              <strong>8:00 PM IST Gate:</strong> {gateStatus.gateMessage}
+            </span>
+          </div>
+        )}
+
+        {/* Fetch Error / Auth Prompt */}
+        {latestError && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-900">
+            <div className="flex items-start space-x-2">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>{latestError}</span>
+            </div>
+            {isNeedsDhanAuth && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="px-3 py-1.5 rounded-md bg-rose-600 hover:bg-rose-700 text-white font-semibold shrink-0 cursor-pointer"
+              >
+                Open Dhan Settings
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Optional Custom Formula Tester */}
+        {showCalculator && (
+          <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                Custom Formula Tester (₹ Crores)
+              </span>
+              <span className="text-[11px] text-slate-500">
+                Tests exact 4-condition Bullish / Bearish rule without altering live feeds
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  FII Cash Market (₹ Cr)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={simFiiCash}
+                  onChange={(e) => setSimFiiCash(e.target.value)}
+                  placeholder="e.g. 1450.25"
+                  className="w-full bg-white border border-slate-300 rounded-md px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  DII Cash Market (₹ Cr)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={simDiiCash}
+                  onChange={(e) => setSimDiiCash(e.target.value)}
+                  placeholder="e.g. 920.50"
+                  className="w-full bg-white border border-slate-300 rounded-md px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  FII Index Futures (₹ Cr)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={simFiiFut}
+                  onChange={(e) => setSimFiiFut(e.target.value)}
+                  placeholder="e.g. 640.10"
+                  className="w-full bg-white border border-slate-300 rounded-md px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-600"
+                />
+              </div>
+              <div className="bg-white border border-slate-200 rounded-md px-3 py-1.5">
+                <div className="text-[10px] text-slate-500 uppercase font-semibold">Simulated Verdict</div>
+                {simEval ? (
+                  <div className="flex items-center justify-between text-xs font-mono font-bold mt-0.5">
+                    <span
+                      className={
+                        simEval.verdict === 'BULLISH'
+                          ? 'text-emerald-700'
+                          : simEval.verdict === 'BEARISH'
+                            ? 'text-rose-700'
+                            : 'text-amber-700'
+                      }
+                    >
+                      {simEval.verdict}
+                    </span>
+                    <span className="text-slate-600">Net: {formatCrores(simEval.combinedCash)}</span>
+                  </div>
+                ) : (
+                  <div className="text-xs text-slate-400 mt-0.5">Enter 3 values</div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* 📊 TAB 1: LIVE ANALYZER & PREDICTOR */}
-      {activeTab === 'analyzer' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* LEFT: Input Panel */}
-          <div className="lg:col-span-5 bg-slate-900 rounded-2xl p-5 shadow-xl border border-slate-800 space-y-4 text-white">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <h3 className="text-sm font-bold uppercase tracking-wider flex items-center space-x-2">
-                <Activity className="w-4 h-4 text-blue-400" />
-                <span>Institutional Flow Input Panel</span>
+      {activeSubTab === 'ai_chat' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <div>
+              <h3 className="text-base font-bold text-slate-900 flex items-center space-x-2">
+                <Sparkles className="w-4 h-4 text-blue-600" />
+                <span>FII / DII Historical AI Chat Query (Past 180 Days)</span>
               </h3>
-              <span className="text-[10px] font-mono text-slate-400">₹ Crores Units</span>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Ask in plain English for any FII Cash, DII Cash, FII Index Futures, FII Stock Futures, FII Index Options, FII Long/Short Ratio, Combined Cash, or Tomorrow Verdict dates across historical sessions.
+              </p>
             </div>
+            {chatMessages.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setChatMessages([])}
+                className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 border border-slate-200 cursor-pointer shrink-0"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Clear Chat</span>
+              </button>
+            )}
+          </div>
 
-            {/* Quick Sample Acceptance Tests */}
-            <div className="space-y-1.5">
-              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Acceptance Test Samples:</span>
-              <div className="grid grid-cols-3 gap-2">
+          {/* Starter Prompt Shortcuts */}
+          <div className="space-y-2">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              Quick Query Examples (Click to Run)
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {CHAT_STARTER_PROMPTS.map((item) => (
                 <button
-                  onClick={() => handleLoadSample(SAMPLE_RECORDS[0])}
-                  className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-amber-300 rounded-lg text-xs font-bold border border-slate-700 cursor-pointer text-center"
+                  key={item.title}
+                  type="button"
+                  disabled={isSendingChat}
+                  onClick={() => handleSendChatQuery(item.prompt)}
+                  className="text-left p-3 rounded-lg border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 hover:border-blue-300 transition-colors cursor-pointer disabled:opacity-60"
                 >
-                  Sample 1 (Missing F&amp;O)
+                  <div className="text-xs font-bold text-slate-900">{item.title}</div>
+                  <div className="text-[11px] text-slate-600 mt-0.5 line-clamp-1">&ldquo;{item.prompt}&rdquo;</div>
                 </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Conversation Messages & Matched Data Tables */}
+          <div className="space-y-4">
+            {chatMessages.length === 0 ? (
+              <div className="bg-slate-50 border border-dashed border-slate-300 rounded-xl p-6 text-center space-y-2">
+                <p className="text-sm font-semibold text-slate-800">
+                  Ask any question about institutional flows over the last 180 days
+                </p>
+                <p className="text-xs text-slate-500 max-w-2xl mx-auto">
+                  Try queries like &ldquo;find dates where fii index futures is 1000 crores or more negative&rdquo; or &ldquo;tell me where FII CASH MARKET, DII CASH MARKET, FII INDEX FUTURES ALL ARE positive&rdquo;.
+                </p>
+              </div>
+            ) : (
+              chatMessages.map((msg) => {
+                if (msg.role === 'user') {
+                  return (
+                    <div key={msg.id} className="flex justify-end">
+                      <div className="max-w-2xl bg-blue-600 text-white rounded-xl px-4 py-2.5 text-xs sm:text-sm shadow-xs">
+                        <div className="font-medium">{msg.content}</div>
+                        <div className="text-[10px] text-blue-100 mt-1 text-right">{msg.timestamp}</div>
+                      </div>
+                    </div>
+                  );
+                }
+
+                if (msg.role === 'error') {
+                  return (
+                    <div
+                      key={msg.id}
+                      className="flex items-start space-x-2.5 bg-rose-50 border border-rose-200 rounded-xl p-4 text-xs text-rose-900"
+                    >
+                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                      <div className="space-y-0.5">
+                        <div className="font-bold">Query Error</div>
+                        <div>{msg.content}</div>
+                      </div>
+                    </div>
+                  );
+                }
+
+                const resData = msg.result;
+                const matchedRows = resData?.rows || [];
+
+                return (
+                  <div
+                    key={msg.id}
+                    className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 space-y-4"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                      <div className="space-y-1.5">
+                        <div className="text-xs font-bold text-slate-900 flex items-center space-x-1.5">
+                          <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+                          <span>{resData?.plan?.explanation || 'AI Search Results'}</span>
+                        </div>
+                        <p className="text-xs text-slate-700 leading-relaxed">{msg.content}</p>
+                        {resData?.plan?.conditions && resData.plan.conditions.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] font-mono">
+                            <span className="text-slate-500 font-sans font-semibold">
+                              Filters ({resData.plan.logic}):
+                            </span>
+                            {resData.plan.conditions.map((c, idx) => (
+                              <span
+                                key={`${msg.id}_cond_${idx}`}
+                                className="px-2 py-0.5 rounded-md bg-white border border-slate-300 text-slate-800"
+                              >
+                                {c.label || `${c.field} ${c.operator} ${c.value ?? c.textValue ?? ''}`}
+                              </span>
+                            ))}
+                            <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-600">
+                              Window: {resData.plan.lookbackDays}D
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center space-x-2 shrink-0">
+                        {matchedRows.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => exportRowsCsv(matchedRows, 'fii_dii_ai_query_matches')}
+                            className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>CSV ({matchedRows.length})</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {resData && (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        <div className="bg-white border border-slate-200 rounded-lg p-3">
+                          <div className="text-[10px] font-semibold uppercase text-slate-500">Matched Dates</div>
+                          <div className="text-lg font-bold font-mono tabular-nums text-blue-700 mt-0.5">
+                            {resData.matchedCount ?? matchedRows.length} / {resData.scannedSessions ?? 0}
+                          </div>
+                        </div>
+                        <div className="bg-white border border-slate-200 rounded-lg p-3">
+                          <div className="text-[10px] font-semibold uppercase text-slate-500">Date Range</div>
+                          <div className="text-xs font-bold font-mono tabular-nums text-slate-800 mt-1.5">
+                            {resData.fromDate || '—'} → {resData.toDate || '—'}
+                          </div>
+                        </div>
+                        <div className="bg-white border border-slate-200 rounded-lg p-3">
+                          <div className="text-[10px] font-semibold uppercase text-slate-500">
+                            Avg Next-Day NIFTY
+                          </div>
+                          <div
+                            className={`text-lg font-bold font-mono tabular-nums mt-0.5 ${
+                              resData.avgNextDayReturnPct === null || resData.avgNextDayReturnPct === undefined
+                                ? 'text-slate-400'
+                                : resData.avgNextDayReturnPct >= 0
+                                  ? 'text-emerald-700'
+                                  : 'text-rose-700'
+                            }`}
+                          >
+                            {resData.avgNextDayReturnPct !== null && resData.avgNextDayReturnPct !== undefined
+                              ? `${resData.avgNextDayReturnPct >= 0 ? '+' : ''}${resData.avgNextDayReturnPct}%`
+                              : '—'}
+                          </div>
+                        </div>
+                        <div className="bg-white border border-slate-200 rounded-lg p-3">
+                          <div className="text-[10px] font-semibold uppercase text-slate-500">
+                            Directional Win Rate
+                          </div>
+                          <div className="text-lg font-bold font-mono tabular-nums text-slate-900 mt-0.5">
+                            {resData.matchingWinRatePct !== null && resData.matchingWinRatePct !== undefined
+                              ? `${resData.matchingWinRatePct}%`
+                              : '—'}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {matchedRows.length > 0 && (
+                      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                        <div className="overflow-x-auto max-h-[420px]">
+                          <table className="w-full text-left border-collapse text-xs">
+                            <thead className="bg-slate-50 border-b border-slate-200 sticky top-0 z-10 text-slate-600 uppercase text-[11px]">
+                              <tr>
+                                <th className="py-2.5 px-3 font-semibold">Date</th>
+                                <th className="py-2.5 px-3 font-semibold text-right">FII Cash</th>
+                                <th className="py-2.5 px-3 font-semibold text-right">DII Cash</th>
+                                <th className="py-2.5 px-3 font-semibold text-right">Combined Cash</th>
+                                <th className="py-2.5 px-3 font-semibold text-right">FII Idx Futures</th>
+                                <th className="py-2.5 px-3 font-semibold text-right">FII Stk Futures</th>
+                                <th className="py-2.5 px-3 font-semibold text-right">FII Idx Options</th>
+                                <th className="py-2.5 px-3 font-semibold text-right">FII Long %</th>
+                                <th className="py-2.5 px-3 font-semibold text-right">Long ÷ Short</th>
+                                <th className="py-2.5 px-3 font-semibold text-right">NIFTY Close</th>
+                                <th className="py-2.5 px-3 font-semibold">Tomorrow Verdict</th>
+                                <th className="py-2.5 px-3 font-semibold">Composite Trend</th>
+                                <th className="py-2.5 px-3 font-semibold text-right">Next-Day Move</th>
+                                <th className="py-2.5 px-3 font-semibold text-right">Outcome</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
+                              {matchedRows.map((row) => (
+                                <tr
+                                  key={`${msg.id}_${row.date}`}
+                                  onClick={() => handleInspectDateFromChat(row.date)}
+                                  title={`Click to inspect ${row.displayDate} in Predictor`}
+                                  className="hover:bg-blue-50/60 transition-colors cursor-pointer"
+                                >
+                                  <td className="py-2 px-3 font-semibold text-slate-900 whitespace-nowrap">
+                                    <div className="flex items-center space-x-1.5">
+                                      <Calendar className="w-3 h-3 text-slate-400" />
+                                      <span>{row.displayDate}</span>
+                                    </div>
+                                  </td>
+                                  <td
+                                    className={`py-2 px-3 text-right whitespace-nowrap font-semibold ${
+                                      row.fiiCash > 0 ? 'text-emerald-700' : row.fiiCash < 0 ? 'text-rose-700' : 'text-slate-600'
+                                    }`}
+                                  >
+                                    {formatCrores(row.fiiCash)}
+                                  </td>
+                                  <td
+                                    className={`py-2 px-3 text-right whitespace-nowrap font-semibold ${
+                                      row.diiCash > 0 ? 'text-emerald-700' : row.diiCash < 0 ? 'text-rose-700' : 'text-slate-600'
+                                    }`}
+                                  >
+                                    {formatCrores(row.diiCash)}
+                                  </td>
+                                  <td
+                                    className={`py-2 px-3 text-right whitespace-nowrap font-bold ${
+                                      row.combinedCash > 0
+                                        ? 'text-emerald-700'
+                                        : row.combinedCash < 0
+                                          ? 'text-rose-700'
+                                          : 'text-slate-600'
+                                    }`}
+                                  >
+                                    {formatCrores(row.combinedCash)}
+                                  </td>
+                                  <td
+                                    className={`py-2 px-3 text-right whitespace-nowrap font-semibold ${
+                                      row.fiiIndexFutures > 0
+                                        ? 'text-emerald-700'
+                                        : row.fiiIndexFutures < 0
+                                          ? 'text-rose-700'
+                                          : 'text-slate-600'
+                                    }`}
+                                  >
+                                    {formatCrores(row.fiiIndexFutures)}
+                                  </td>
+                                  <td
+                                    className={`py-2 px-3 text-right whitespace-nowrap font-semibold ${
+                                      row.fiiStockFutures === null || row.fiiStockFutures === undefined
+                                        ? 'text-slate-400'
+                                        : row.fiiStockFutures > 0
+                                          ? 'text-emerald-700'
+                                          : row.fiiStockFutures < 0
+                                            ? 'text-rose-700'
+                                            : 'text-slate-600'
+                                    }`}
+                                  >
+                                    {row.fiiStockFutures !== null && row.fiiStockFutures !== undefined
+                                      ? `${formatCrores(row.fiiStockFutures)} (${row.fiiStockFutures > 0 ? 'Pos' : row.fiiStockFutures < 0 ? 'Neg' : 'Flat'})`
+                                      : '—'}
+                                  </td>
+                                  <td
+                                    className={`py-2 px-3 text-right whitespace-nowrap font-semibold ${
+                                      row.fiiIndexOptions === null || row.fiiIndexOptions === undefined
+                                        ? 'text-slate-400'
+                                        : row.fiiIndexOptions > 0
+                                          ? 'text-emerald-700'
+                                          : row.fiiIndexOptions < 0
+                                            ? 'text-rose-700'
+                                            : 'text-slate-600'
+                                    }`}
+                                  >
+                                    {row.fiiIndexOptions !== null && row.fiiIndexOptions !== undefined
+                                      ? `${formatCrores(row.fiiIndexOptions)} (${row.fiiIndexOptions > 0 ? 'Pos' : row.fiiIndexOptions < 0 ? 'Neg' : 'Flat'})`
+                                      : '—'}
+                                  </td>
+                                  <td
+                                    className={`py-2 px-3 text-right whitespace-nowrap font-semibold ${
+                                      row.fiiLongRatioPct === null || row.fiiLongRatioPct === undefined
+                                        ? 'text-slate-400'
+                                        : row.fiiLongRatioPct >= 50
+                                          ? 'text-emerald-700'
+                                          : 'text-rose-700'
+                                    }`}
+                                    title={
+                                      row.fiiIndexFutureLong !== null &&
+                                      row.fiiIndexFutureLong !== undefined &&
+                                      row.fiiIndexFutureShort !== null &&
+                                      row.fiiIndexFutureShort !== undefined
+                                        ? `Long: ${row.fiiIndexFutureLong.toLocaleString('en-IN')} · Short: ${row.fiiIndexFutureShort.toLocaleString('en-IN')} contracts`
+                                        : undefined
+                                    }
+                                  >
+                                    {row.fiiLongRatioPct !== null && row.fiiLongRatioPct !== undefined
+                                      ? `${row.fiiLongRatioPct.toFixed(2)}%`
+                                      : '—'}
+                                  </td>
+                                  <td
+                                    className={`py-2 px-3 text-right whitespace-nowrap font-bold ${
+                                      row.fiiLongShortRatio === null || row.fiiLongShortRatio === undefined
+                                        ? 'text-slate-400'
+                                        : row.fiiLongShortRatio >= 1
+                                          ? 'text-emerald-700'
+                                          : 'text-rose-700'
+                                    }`}
+                                    title={
+                                      row.fiiIndexFutureLong !== null &&
+                                      row.fiiIndexFutureLong !== undefined &&
+                                      row.fiiIndexFutureShort !== null &&
+                                      row.fiiIndexFutureShort !== undefined &&
+                                      row.fiiLongShortRatio !== null &&
+                                      row.fiiLongShortRatio !== undefined
+                                        ? `${row.fiiIndexFutureLong.toLocaleString('en-IN')} ÷ ${row.fiiIndexFutureShort.toLocaleString('en-IN')} = ${row.fiiLongShortRatio.toFixed(2)}`
+                                        : undefined
+                                    }
+                                  >
+                                    {row.fiiLongShortRatio !== null && row.fiiLongShortRatio !== undefined
+                                      ? row.fiiLongShortRatio.toFixed(2)
+                                      : '—'}
+                                  </td>
+                                  <td className="py-2 px-3 text-right whitespace-nowrap text-slate-800">
+                                    {formatPrice(row.niftyClose)}
+                                  </td>
+                                  <td className="py-2 px-3 whitespace-nowrap font-sans">
+                                    <span
+                                      className={`inline-flex items-center space-x-1 font-bold text-xs ${
+                                        row.verdict === 'BULLISH'
+                                          ? 'text-emerald-700'
+                                          : row.verdict === 'BEARISH'
+                                            ? 'text-rose-700'
+                                            : 'text-amber-700'
+                                      }`}
+                                    >
+                                      {row.verdict === 'BULLISH' ? (
+                                        <ArrowUpRight className="w-3.5 h-3.5" />
+                                      ) : row.verdict === 'BEARISH' ? (
+                                        <ArrowDownRight className="w-3.5 h-3.5" />
+                                      ) : (
+                                        <Minus className="w-3.5 h-3.5" />
+                                      )}
+                                      <span>{row.verdict}</span>
+                                    </span>
+                                  </td>
+                                  <td
+                                    className="py-2 px-3 whitespace-nowrap font-sans"
+                                    title={row.compositeReason || undefined}
+                                  >
+                                    {row.compositeTrend ? (
+                                      <span
+                                        className={`inline-flex items-center space-x-1 font-bold text-xs ${
+                                          row.compositeTrend.includes('BULLISH')
+                                            ? 'text-emerald-700'
+                                            : row.compositeTrend.includes('BEARISH')
+                                              ? 'text-rose-700'
+                                              : 'text-slate-600'
+                                        }`}
+                                      >
+                                        {row.compositeTrend.includes('BULLISH') ? (
+                                          <ArrowUpRight className="w-3.5 h-3.5" />
+                                        ) : row.compositeTrend.includes('BEARISH') ? (
+                                          <ArrowDownRight className="w-3.5 h-3.5" />
+                                        ) : (
+                                          <Minus className="w-3.5 h-3.5" />
+                                        )}
+                                        <span>{row.compositeTrend}</span>
+                                        {row.compositeScore !== undefined && row.compositeMaxScore !== undefined && (
+                                          <span className="font-mono text-[11px] opacity-80">
+                                            ({row.compositeScore >= 0 ? '+' : ''}
+                                            {row.compositeScore}/{row.compositeMaxScore})
+                                          </span>
+                                        )}
+                                      </span>
+                                    ) : (
+                                      <span className="text-slate-400">—</span>
+                                    )}
+                                  </td>
+                                  <td className="py-2 px-3 text-right whitespace-nowrap">
+                                    {row.nextNiftyPoints !== null && row.nextNiftyReturnPct !== null ? (
+                                      <span
+                                        className={
+                                          row.nextNiftyPoints > 0
+                                            ? 'text-emerald-700 font-semibold'
+                                            : row.nextNiftyPoints < 0
+                                              ? 'text-rose-700 font-semibold'
+                                              : 'text-slate-600'
+                                        }
+                                      >
+                                        {row.nextNiftyPoints >= 0 ? '+' : ''}
+                                        {row.nextNiftyPoints} pts ({row.nextNiftyReturnPct >= 0 ? '+' : ''}
+                                        {row.nextNiftyReturnPct}%)
+                                      </span>
+                                    ) : (
+                                      <span className="text-slate-400">Pending</span>
+                                    )}
+                                  </td>
+                                  <td className="py-2 px-3 text-right whitespace-nowrap font-sans">
+                                    {row.outcome === 'CORRECT' ? (
+                                      <span className="text-emerald-700 font-bold">CORRECT</span>
+                                    ) : row.outcome === 'WRONG' ? (
+                                      <span className="text-rose-700 font-bold">WRONG</span>
+                                    ) : row.outcome === 'NEUTRAL' ? (
+                                      <span className="text-slate-500 font-medium">NEUTRAL</span>
+                                    ) : (
+                                      <span className="text-blue-700 font-semibold">PENDING</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+            {isSendingChat && (
+              <div className="flex items-center space-x-2 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3">
+                <RefreshCw className="w-4 h-4 animate-spin text-blue-600" />
+                <span>Scanning up to 180 days of institutional FII/DII &amp; Index Futures data...</span>
+              </div>
+            )}
+            <div ref={chatBottomRef} />
+          </div>
+
+          {/* Chat Input Bar */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSendChatQuery();
+            }}
+            className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-2 border-t border-slate-200"
+          >
+            <input
+              type="text"
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              disabled={isSendingChat}
+              placeholder="Ask e.g. 'find dates where fii index futures is 1000 crores or more negative in the past 180 days'"
+              className="flex-1 bg-white border border-slate-300 rounded-lg px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 disabled:bg-slate-50"
+            />
+            <button
+              type="submit"
+              disabled={isSendingChat || !chatInput.trim()}
+              className="flex items-center justify-center space-x-2 px-5 py-2.5 rounded-lg text-xs sm:text-sm font-bold bg-blue-600 hover:bg-blue-700 text-white cursor-pointer disabled:opacity-50 shrink-0"
+            >
+              {isSendingChat ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+              <span>{isSendingChat ? 'Searching...' : 'Search 180D Data'}</span>
+            </button>
+          </form>
+        </div>
+      )}
+
+      {activeSubTab === 'trend_analyzer' && (
+        <div className="space-y-6">
+          {/* Search & Period Selector Card */}
+          <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 flex items-center space-x-2">
+                  <BarChart3 className="w-4 h-4 text-emerald-700" />
+                  <span>Collective Date &amp; Week FII/DII Trend Analyzer</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Search any specific date, week, or custom range to evaluate cumulative FII Cash, 3-Day FII Momentum, Index Futures, Combined Cash alignment, and FII Long ÷ Short trajectory into one collective verdict.
+                </p>
+              </div>
+              {collectiveResult?.rows && collectiveResult.rows.length > 0 && (
                 <button
-                  onClick={() => handleLoadSample(SAMPLE_RECORDS[1])}
-                  className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-blue-300 rounded-lg text-xs font-bold border border-slate-700 cursor-pointer text-center"
+                  type="button"
+                  onClick={() => exportRowsCsv(collectiveResult.rows || [], 'fii_dii_collective_trend')}
+                  className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 cursor-pointer shrink-0 self-start"
                 >
-                  Sample 2 (-2961 FII)
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Export CSV ({collectiveResult.rows.length})</span>
                 </button>
-                <button
-                  onClick={() => handleLoadSample(SAMPLE_RECORDS[2])}
-                  className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-emerald-300 rounded-lg text-xs font-bold border border-slate-700 cursor-pointer text-center"
-                >
-                  Sample 3 (-1857 FII)
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1">Trading Date</label>
-                <input
-                  type="date"
-                  value={dataDateInput}
-                  onChange={(e) => setDataDateInput(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:outline-none focus:border-blue-500"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1">NIFTY Closing Price</label>
-                <input
-                  type="number"
-                  step="0.05"
-                  value={niftyCloseInput}
-                  onChange={(e) => setNiftyCloseInput(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono font-semibold text-white focus:outline-none focus:border-blue-500"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1">FII Net Cash (₹ Cr)</label>
-                <input
-                  type="number"
-                  value={fiiCashInput}
-                  onChange={(e) => setFiiCashInput(e.target.value)}
-                  className={`w-full bg-slate-950 border rounded-xl px-3 py-2 text-xs font-mono font-semibold text-white focus:outline-none ${
-                    fiiCash < 0 ? 'border-rose-500/60 text-rose-300' : 'border-emerald-500/60 text-emerald-300'
-                  }`}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1">DII Net Cash (₹ Cr)</label>
-                <input
-                  type="number"
-                  value={diiCashInput}
-                  onChange={(e) => setDiiCashInput(e.target.value)}
-                  className={`w-full bg-slate-950 border rounded-xl px-3 py-2 text-xs font-mono font-semibold text-white focus:outline-none ${
-                    diiCash < 0 ? 'border-rose-500/60 text-rose-300' : 'border-emerald-500/60 text-emerald-300'
-                  }`}
-                />
-              </div>
-            </div>
-
-            <div className="space-y-2 bg-slate-950/60 p-3 rounded-xl border border-slate-800">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-slate-300">FII Net F&amp;O (₹ Cr)</label>
-                <label className="flex items-center space-x-1.5 cursor-pointer text-xs">
-                  <input
-                    type="checkbox"
-                    checked={isFoMissing}
-                    onChange={(e) => setIsFoMissing(e.target.checked)}
-                    className="rounded bg-slate-900 border-slate-700 text-blue-600 focus:ring-blue-500"
-                  />
-                  <span className="text-amber-300 font-bold">Missing Data Option</span>
-                </label>
-              </div>
-              {!isFoMissing ? (
-                <input
-                  type="number"
-                  value={fiiFoInput}
-                  onChange={(e) => setFiiFoInput(e.target.value)}
-                  className={`w-full bg-slate-950 border rounded-xl px-3 py-2 text-xs font-mono font-semibold text-white focus:outline-none ${
-                    (fiiFo || 0) < 0 ? 'border-rose-500/60 text-rose-300' : 'border-emerald-500/60 text-emerald-300'
-                  }`}
-                />
-              ) : (
-                <div className="text-[11px] text-amber-300 font-mono bg-amber-500/10 border border-amber-500/30 p-2 rounded-lg">
-                  ⚠️ F&amp;O data explicitly flagged as missing (Excluded from scoring; weights redistributed).
-                </div>
               )}
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-300 mb-1">India VIX (Volatility Index)</label>
-              <input
-                type="number"
-                step="0.1"
-                value={indiaVixInput}
-                onChange={(e) => setIndiaVixInput(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono font-semibold text-white focus:outline-none focus:border-blue-500"
-              />
+            {/* Mode Switcher + Quick Week Presets */}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    { id: 'date', label: 'Single Date (+3D Context)' },
+                    { id: 'week', label: '1 Week (7D)' },
+                    { id: 'range', label: 'Custom Date Range' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      if (item.id === 'week') {
+                        const endIso = gateStatus?.istDate || new Date().toISOString().split('T')[0];
+                        const dt = new Date(`${endIso}T00:00:00Z`);
+                        dt.setUTCDate(dt.getUTCDate() - 6);
+                        const startIso = dt.toISOString().split('T')[0];
+                        handleRunCollectiveAnalysis({ mode: 'week', fromDate: startIso, toDate: endIso });
+                      } else if (item.id === 'date') {
+                        handleRunCollectiveAnalysis({ mode: 'date', targetDate: collectiveTargetDate });
+                      } else {
+                        setCollectiveMode('range');
+                      }
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                      collectiveMode === item.id
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Quick Rolling Range Shortcuts */}
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <span className="text-slate-500 font-semibold mr-1">Quick Windows:</span>
+                {[
+                  { label: 'Last 7D', days: 6 },
+                  { label: 'Last 14D', days: 13 },
+                  { label: 'Last 30D', days: 29 },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    disabled={isAnalyzingCollective}
+                    onClick={() => {
+                      const endIso = gateStatus?.istDate || new Date().toISOString().split('T')[0];
+                      const dt = new Date(`${endIso}T00:00:00Z`);
+                      dt.setUTCDate(dt.getUTCDate() - preset.days);
+                      const startIso = dt.toISOString().split('T')[0];
+                      handleRunCollectiveAnalysis({
+                        mode: preset.days === 6 ? 'week' : 'range',
+                        fromDate: startIso,
+                        toDate: endIso,
+                      });
+                    }}
+                    className="px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 text-slate-700 font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <button
-              onClick={handleSaveRecord}
-              className="w-full py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-xs rounded-xl shadow-lg transition-all cursor-pointer flex items-center justify-center space-x-2"
-            >
-              <Sparkles className="w-4 h-4" />
-              <span>Save Record to Historical Dataset</span>
-            </button>
+            {/* Date / Range Inputs */}
+            <div className="flex flex-wrap items-end gap-3 bg-slate-50 border border-slate-200 rounded-lg p-3.5">
+              {collectiveMode === 'date' ? (
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Select Target Date
+                  </label>
+                  <input
+                    type="date"
+                    value={collectiveTargetDate}
+                    max={gateStatus?.istDate || undefined}
+                    onChange={(e) => setCollectiveTargetDate(e.target.value)}
+                    className="bg-white border border-slate-300 rounded-md px-3 py-1.5 text-xs font-mono font-semibold text-slate-900 focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      From Date
+                    </label>
+                    <input
+                      type="date"
+                      value={collectiveFromDate}
+                      max={gateStatus?.istDate || undefined}
+                      onChange={(e) => setCollectiveFromDate(e.target.value)}
+                      className="bg-white border border-slate-300 rounded-md px-3 py-1.5 text-xs font-mono font-semibold text-slate-900 focus:outline-none focus:border-emerald-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      To Date
+                    </label>
+                    <input
+                      type="date"
+                      value={collectiveToDate}
+                      max={gateStatus?.istDate || undefined}
+                      onChange={(e) => setCollectiveToDate(e.target.value)}
+                      className="bg-white border border-slate-300 rounded-md px-3 py-1.5 text-xs font-mono font-semibold text-slate-900 focus:outline-none focus:border-emerald-600"
+                    />
+                  </div>
+                </>
+              )}
+
+              <button
+                type="button"
+                disabled={isAnalyzingCollective}
+                onClick={() => handleRunCollectiveAnalysis()}
+                className="flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer disabled:opacity-60"
+              >
+                {isAnalyzingCollective ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <BarChart3 className="w-3.5 h-3.5" />
+                )}
+                <span>{isAnalyzingCollective ? 'Analyzing Collective Data...' : 'Analyze Collective Trend'}</span>
+              </button>
+            </div>
+
+            {collectiveError && (
+              <div className="flex items-center space-x-2 px-4 py-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>{collectiveError}</span>
+              </div>
+            )}
           </div>
 
-          {/* RIGHT: Output & Prediction Dashboard */}
-          <div className="lg:col-span-7 space-y-6">
-            {/* Top Summary Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl text-white shadow-xl">
-                <div className="text-xs text-slate-400 font-bold uppercase">Net Cash Flow</div>
-                <div className={`text-xl font-black font-mono mt-1 ${analysis.netCash >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                  {analysis.netCash >= 0 ? '+' : ''}₹{analysis.netCash.toLocaleString('en-IN')} Cr
+          {/* Collective Verdict & Analytics Output */}
+          {collectiveResult?.success && collectiveResult.metrics && collectiveResult.collectiveVerdict && (
+            <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-5">
+              {/* Primary Collective Verdict Banner */}
+              <div
+                className={`rounded-xl p-5 border flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+                  collectiveResult.collectiveVerdict.includes('BULLISH')
+                    ? 'bg-emerald-50 border-emerald-300'
+                    : collectiveResult.collectiveVerdict.includes('BEARISH')
+                      ? 'bg-rose-50 border-rose-300'
+                      : 'bg-amber-50/80 border-amber-300'
+                }`}
+              >
+                <div className="flex items-start space-x-3.5">
+                  <div
+                    className={`p-2.5 rounded-lg border shrink-0 ${
+                      collectiveResult.collectiveVerdict.includes('BULLISH')
+                        ? 'bg-emerald-600 border-emerald-700 text-white'
+                        : collectiveResult.collectiveVerdict.includes('BEARISH')
+                          ? 'bg-rose-600 border-rose-700 text-white'
+                          : 'bg-amber-600 border-amber-700 text-white'
+                    }`}
+                  >
+                    {collectiveResult.collectiveVerdict.includes('BULLISH') ? (
+                      <TrendingUp className="w-6 h-6" />
+                    ) : collectiveResult.collectiveVerdict.includes('BEARISH') ? (
+                      <TrendingDown className="w-6 h-6" />
+                    ) : (
+                      <Minus className="w-6 h-6" />
+                    )}
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                      Collective Institutional Verdict · {collectiveResult.effectiveFromDate} →{' '}
+                      {collectiveResult.effectiveToDate} ({collectiveResult.sessionCount} sessions)
+                    </div>
+                    <div
+                      className={`text-2xl font-black tracking-tight flex flex-wrap items-baseline gap-2.5 ${
+                        collectiveResult.collectiveVerdict.includes('BULLISH')
+                          ? 'text-emerald-800'
+                          : collectiveResult.collectiveVerdict.includes('BEARISH')
+                            ? 'text-rose-800'
+                            : 'text-amber-900'
+                      }`}
+                    >
+                      <span>{collectiveResult.collectiveVerdict}</span>
+                      <span className="text-base font-mono font-bold opacity-85">
+                        (Score {(collectiveResult.collectiveScore ?? 0) >= 0 ? '+' : ''}
+                        {collectiveResult.collectiveScore}/{collectiveResult.collectiveMaxScore})
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-700 leading-relaxed max-w-3xl">
+                      {collectiveResult.collectiveSummary}
+                    </p>
+                  </div>
                 </div>
-                <div className="text-[10px] text-slate-500 mt-0.5">FII: ₹{fiiCash} | DII: ₹{diiCash}</div>
+
+                {/* Period NIFTY Price Summary Box */}
+                <div className="bg-white border border-slate-200 rounded-lg px-4 py-3 shrink-0 min-w-[220px]">
+                  <div className="text-[11px] font-semibold text-slate-500 uppercase">
+                    NIFTY Over Window
+                  </div>
+                  <div className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-0.5">
+                    {formatPrice(collectiveResult.metrics.endNiftyClose)}
+                  </div>
+                  <div className="flex items-center justify-between text-xs font-mono tabular-nums mt-1">
+                    {collectiveResult.metrics.periodNiftyPoints !== null &&
+                    collectiveResult.metrics.periodNiftyReturnPct !== null ? (
+                      <span
+                        className={
+                          collectiveResult.metrics.periodNiftyPoints >= 0
+                            ? 'text-emerald-700 font-semibold'
+                            : 'text-rose-700 font-semibold'
+                        }
+                      >
+                        {collectiveResult.metrics.periodNiftyPoints >= 0 ? '+' : ''}
+                        {collectiveResult.metrics.periodNiftyPoints} pts (
+                        {collectiveResult.metrics.periodNiftyReturnPct >= 0 ? '+' : ''}
+                        {collectiveResult.metrics.periodNiftyReturnPct}%)
+                      </span>
+                    ) : (
+                      <span className="text-slate-400">EOD Close</span>
+                    )}
+                    {collectiveResult.metrics.compositeWinRatePct !== null && (
+                      <span className="text-slate-600 font-semibold">
+                        Hit: {collectiveResult.metrics.compositeWinRatePct}%
+                      </span>
+                    )}
+                  </div>
+                </div>
               </div>
 
-              <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl text-white shadow-xl">
-                <div className="text-xs text-slate-400 font-bold uppercase">Institutional Flow Score</div>
-                <div className={`text-xl font-black font-mono mt-1 ${analysis.flowScore >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                  {analysis.flowScore > 0 ? '+' : ''}{analysis.flowScore} / 100
+              {/* Collective KPI Summary Strip */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
+                  <div className="text-[11px] font-semibold uppercase text-slate-500">
+                    Cumulative FII Cash
+                  </div>
+                  <div
+                    className={`text-xl font-bold font-mono tabular-nums ${
+                      collectiveResult.metrics.totalFiiCash >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                    }`}
+                  >
+                    {formatCrores(collectiveResult.metrics.totalFiiCash)}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500">
+                    {collectiveResult.metrics.fiiCashPositiveDays} Pos ·{' '}
+                    {collectiveResult.metrics.fiiCashNegativeDays} Neg · Avg{' '}
+                    {formatCrores(collectiveResult.metrics.avgFiiCashPerDay)}
+                  </div>
                 </div>
-                <div className="text-[10px] text-slate-500 mt-0.5">Normalized Institutional Bias</div>
+
+                <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
+                  <div className="text-[11px] font-semibold uppercase text-slate-500">
+                    DII Cash &amp; Combined Net
+                  </div>
+                  <div
+                    className={`text-xl font-bold font-mono tabular-nums ${
+                      collectiveResult.metrics.totalCombinedCash >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                    }`}
+                  >
+                    {formatCrores(collectiveResult.metrics.totalCombinedCash)}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500">
+                    DII Total: {formatCrores(collectiveResult.metrics.totalDiiCash)}
+                  </div>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
+                  <div className="text-[11px] font-semibold uppercase text-slate-500">
+                    Cumulative FII Index Futures
+                  </div>
+                  <div
+                    className={`text-xl font-bold font-mono tabular-nums ${
+                      collectiveResult.metrics.totalFiiIndexFutures >= 0
+                        ? 'text-emerald-700'
+                        : 'text-rose-700'
+                    }`}
+                  >
+                    {formatCrores(collectiveResult.metrics.totalFiiIndexFutures)}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500">
+                    Stk Fut: {formatCrores(collectiveResult.metrics.totalFiiStockFutures)}
+                  </div>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
+                  <div className="text-[11px] font-semibold uppercase text-slate-500">
+                    FII Long ÷ Short Shift
+                  </div>
+                  <div
+                    className={`text-xl font-bold font-mono tabular-nums flex items-baseline justify-between ${
+                      (collectiveResult.metrics.deltaLongShortRatio ?? 0) >= 0 ||
+                      (collectiveResult.metrics.endLongShortRatio ?? 0) >= 1
+                        ? 'text-emerald-700'
+                        : 'text-rose-700'
+                    }`}
+                  >
+                    <span>
+                      {collectiveResult.metrics.endLongShortRatio !== null
+                        ? collectiveResult.metrics.endLongShortRatio.toFixed(2)
+                        : '—'}
+                    </span>
+                    {collectiveResult.metrics.deltaLongShortRatio !== null && (
+                      <span className="text-xs font-semibold">
+                        ({collectiveResult.metrics.deltaLongShortRatio >= 0 ? '+' : ''}
+                        {collectiveResult.metrics.deltaLongShortRatio.toFixed(2)} Δ)
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500">
+                    {collectiveResult.metrics.startLongShortRatio !== null &&
+                    collectiveResult.metrics.endLongShortRatio !== null
+                      ? `${collectiveResult.metrics.startLongShortRatio.toFixed(2)} → ${collectiveResult.metrics.endLongShortRatio.toFixed(2)} · `
+                      : ''}
+                    {collectiveResult.metrics.endLongRatioPct !== null
+                      ? `${collectiveResult.metrics.endLongRatioPct.toFixed(2)}% Long`
+                      : '—'}
+                  </div>
+                </div>
               </div>
 
-              <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl text-white shadow-xl">
-                <div className="text-xs text-slate-400 font-bold uppercase">Directional Bias</div>
-                <div className={`inline-block text-xs font-black px-2.5 py-1 rounded-full border mt-1 ${analysis.biasColor}`}>
-                  {analysis.bias}
+              {/* Signal Breakdown Cards */}
+              {collectiveResult.signals && collectiveResult.signals.length > 0 && (
+                <div className="space-y-2.5">
+                  <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                    Collective Formula Factor Breakdown
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {collectiveResult.signals.map((sig) => (
+                      <div
+                        key={sig.label}
+                        className={`rounded-lg border p-3.5 space-y-1 ${
+                          sig.impact === 'BULLISH'
+                            ? 'bg-emerald-50/50 border-emerald-200'
+                            : sig.impact === 'BEARISH'
+                              ? 'bg-rose-50/50 border-rose-200'
+                              : 'bg-slate-50 border-slate-200'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-bold text-slate-800">{sig.label}</span>
+                          <span
+                            className={`font-mono font-bold ${
+                              sig.points > 0
+                                ? 'text-emerald-700'
+                                : sig.points < 0
+                                  ? 'text-rose-700'
+                                  : 'text-slate-500'
+                            }`}
+                          >
+                            {sig.points > 0 ? `+${sig.points}` : sig.points} pt
+                          </span>
+                        </div>
+                        <div className="text-sm font-bold font-mono tabular-nums text-slate-900">
+                          {sig.value}
+                        </div>
+                        <div className="text-[11px] text-slate-600 leading-snug">{sig.detail}</div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-                <div className="text-[10px] text-slate-400 mt-1">Confidence: {analysis.confidence}</div>
-              </div>
+              )}
+
+              {/* Collective Sessions Table */}
+              {collectiveResult.rows && collectiveResult.rows.length > 0 && (
+                <div className="border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="overflow-x-auto max-h-[480px]">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead className="bg-slate-50 border-b border-slate-200 sticky top-0 z-10 text-slate-600 uppercase text-[11px]">
+                        <tr>
+                          <th className="py-2.5 px-3 font-semibold">Date</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">FII Cash</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">3D FII Sum</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">DII Cash</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">Combined Cash</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">FII Idx Futures</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">FII Long %</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">Long ÷ Short</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">NIFTY Close</th>
+                          <th className="py-2.5 px-3 font-semibold">Composite Trend</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">Next-Day Move</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
+                        {collectiveResult.rows.map((row) => (
+                          <tr
+                            key={`col_${row.date}`}
+                            onClick={() => handleInspectDateFromChat(row.date)}
+                            title={`Click to inspect ${row.displayDate} in Predictor`}
+                            className="hover:bg-blue-50/60 transition-colors cursor-pointer"
+                          >
+                            <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">
+                              <div className="flex items-center space-x-1.5">
+                                <Calendar className="w-3 h-3 text-slate-400" />
+                                <span>{row.displayDate}</span>
+                              </div>
+                            </td>
+                            <td
+                              className={`py-2.5 px-3 text-right whitespace-nowrap font-semibold ${
+                                row.fiiCash > 0
+                                  ? 'text-emerald-700'
+                                  : row.fiiCash < 0
+                                    ? 'text-rose-700'
+                                    : 'text-slate-600'
+                              }`}
+                            >
+                              {formatCrores(row.fiiCash)}
+                            </td>
+                            <td
+                              className={`py-2.5 px-3 text-right whitespace-nowrap font-semibold ${
+                                row.rolling3dFiiCash === null || row.rolling3dFiiCash === undefined
+                                  ? 'text-slate-400'
+                                  : row.rolling3dFiiCash > 0
+                                    ? 'text-emerald-700'
+                                    : row.rolling3dFiiCash < 0
+                                      ? 'text-rose-700'
+                                      : 'text-slate-600'
+                              }`}
+                            >
+                              {formatCrores(row.rolling3dFiiCash)}
+                            </td>
+                            <td
+                              className={`py-2.5 px-3 text-right whitespace-nowrap font-semibold ${
+                                row.diiCash > 0
+                                  ? 'text-emerald-700'
+                                  : row.diiCash < 0
+                                    ? 'text-rose-700'
+                                    : 'text-slate-600'
+                              }`}
+                            >
+                              {formatCrores(row.diiCash)}
+                            </td>
+                            <td
+                              className={`py-2.5 px-3 text-right whitespace-nowrap font-bold ${
+                                row.combinedCash > 0
+                                  ? 'text-emerald-700'
+                                  : row.combinedCash < 0
+                                    ? 'text-rose-700'
+                                    : 'text-slate-600'
+                              }`}
+                            >
+                              {formatCrores(row.combinedCash)}
+                            </td>
+                            <td
+                              className={`py-2.5 px-3 text-right whitespace-nowrap font-semibold ${
+                                row.fiiIndexFutures > 0
+                                  ? 'text-emerald-700'
+                                  : row.fiiIndexFutures < 0
+                                    ? 'text-rose-700'
+                                    : 'text-slate-600'
+                              }`}
+                            >
+                              {formatCrores(row.fiiIndexFutures)}
+                            </td>
+                            <td
+                              className={`py-2.5 px-3 text-right whitespace-nowrap font-semibold ${
+                                row.fiiLongRatioPct === null || row.fiiLongRatioPct === undefined
+                                  ? 'text-slate-400'
+                                  : row.fiiLongRatioPct >= 50
+                                    ? 'text-emerald-700'
+                                    : 'text-rose-700'
+                              }`}
+                            >
+                              {row.fiiLongRatioPct !== null && row.fiiLongRatioPct !== undefined
+                                ? `${row.fiiLongRatioPct.toFixed(2)}%`
+                                : '—'}
+                            </td>
+                            <td
+                              className={`py-2.5 px-3 text-right whitespace-nowrap font-bold ${
+                                row.fiiLongShortRatio === null || row.fiiLongShortRatio === undefined
+                                  ? 'text-slate-400'
+                                  : row.fiiLongShortRatio >= 1
+                                    ? 'text-emerald-700'
+                                    : 'text-rose-700'
+                              }`}
+                            >
+                              {row.fiiLongShortRatio !== null && row.fiiLongShortRatio !== undefined
+                                ? row.fiiLongShortRatio.toFixed(2)
+                                : '—'}
+                            </td>
+                            <td className="py-2.5 px-3 text-right whitespace-nowrap text-slate-800">
+                              {formatPrice(row.niftyClose)}
+                            </td>
+                            <td
+                              className="py-2.5 px-3 whitespace-nowrap font-sans"
+                              title={row.compositeReason || undefined}
+                            >
+                              {row.compositeTrend ? (
+                                <span
+                                  className={`inline-flex items-center space-x-1 font-bold text-xs ${
+                                    row.compositeTrend.includes('BULLISH')
+                                      ? 'text-emerald-700'
+                                      : row.compositeTrend.includes('BEARISH')
+                                        ? 'text-rose-700'
+                                        : 'text-slate-600'
+                                  }`}
+                                >
+                                  {row.compositeTrend.includes('BULLISH') ? (
+                                    <ArrowUpRight className="w-3.5 h-3.5" />
+                                  ) : row.compositeTrend.includes('BEARISH') ? (
+                                    <ArrowDownRight className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <Minus className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>{row.compositeTrend}</span>
+                                  {row.compositeScore !== undefined && row.compositeMaxScore !== undefined && (
+                                    <span className="font-mono text-[11px] opacity-80">
+                                      ({row.compositeScore >= 0 ? '+' : ''}
+                                      {row.compositeScore}/{row.compositeMaxScore})
+                                    </span>
+                                  )}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">—</span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                              {row.nextNiftyPoints !== null && row.nextNiftyReturnPct !== null ? (
+                                <span
+                                  className={
+                                    row.nextNiftyPoints > 0
+                                      ? 'text-emerald-700 font-semibold'
+                                      : row.nextNiftyPoints < 0
+                                        ? 'text-rose-700 font-semibold'
+                                        : 'text-slate-600'
+                                  }
+                                >
+                                  {row.nextNiftyPoints >= 0 ? '+' : ''}
+                                  {row.nextNiftyPoints} pts ({row.nextNiftyReturnPct >= 0 ? '+' : ''}
+                                  {row.nextNiftyReturnPct}%)
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">Pending</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
             </div>
+          )}
+        </div>
+      )}
 
-            {/* NIFTY Point Prediction Box */}
-            <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 border border-indigo-500/40 p-6 rounded-2xl text-white shadow-2xl space-y-4">
-              <div className="flex items-center justify-between border-b border-indigo-500/30 pb-3">
-                <div className="flex items-center space-x-2">
-                  <Target className="w-5 h-5 text-indigo-400" />
-                  <h3 className="text-base font-black tracking-tight">NIFTY Next Session Point Prediction</h3>
-                </div>
-                <span className="text-xs font-mono bg-indigo-500/30 text-indigo-200 px-3 py-1 rounded-full border border-indigo-400/30">
-                  Current: {niftyClose}
+      {activeSubTab === 'predictor' && (
+        <>
+      {/* Section 1: Latest Live FII / DII & Dhan HQ Tomorrow Prediction */}
+      <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div>
+            <h3 className="text-base font-bold text-slate-900 flex items-center space-x-2">
+              <Activity className="w-4 h-4 text-blue-600" />
+              <span>Tomorrow NIFTY Prediction (Post-8:00 PM IST Fetch)</span>
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Fetches live NIFTY Spot/EOD via Dhan HQ API paired with NSE FII Cash, DII Cash, FII Index Futures, FII Stock Futures, FII Index Options &amp; Participant OI Long/Short Ratio.
+            </p>
+          </div>
+          {latestPrediction && (
+            <div className="text-xs font-mono text-slate-600 tabular-nums">
+              Session: <strong className="text-slate-900">{latestPrediction.displayDate}</strong> ·{' '}
+              {latestPrediction.sources.niftySource}
+            </div>
+          )}
+        </div>
+
+        {!latestPrediction ? (
+          <div className="bg-slate-50 border border-dashed border-slate-300 rounded-xl p-6 text-center space-y-3">
+            <p className="text-sm font-semibold text-slate-800">
+              {canFetch
+                ? 'Click "Fetch Dhan HQ & FII/DII Data" or pick any previous date from the calendar above.'
+                : `Today's live fetch is locked until 8:00 PM IST (${gateStatus?.unlockCountdownText || 'waiting for 20:00 IST'}). Select any previous date from the calendar above or explore the backtest table below.`}
+            </p>
+            <p className="text-xs text-slate-500 max-w-xl mx-auto">
+              After 8:00 PM IST daily, NSE publishes FII Cash, DII Cash, and FII Index Futures figures. You can also inspect any historical trading date from the calendar to view its institutional flows and next-day NIFTY outcome.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-5">
+            {latestPrediction.resolvedFromNonTradingDay && latestPrediction.requestedDate && (
+              <div className="flex items-center space-x-2 px-3.5 py-2 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-900">
+                <Calendar className="w-4 h-4 text-blue-700 shrink-0" />
+                <span>
+                  Selected calendar date <strong>{latestPrediction.requestedDate}</strong> was a weekend or market holiday — showing nearest prior trading session (<strong>{latestPrediction.displayDate}</strong>).
                 </span>
               </div>
+            )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="bg-slate-950/80 p-4 rounded-xl border border-slate-800">
-                  <span className="text-xs text-slate-400 block font-bold uppercase">Expected Point Move</span>
-                  <div className={`text-2xl font-black font-mono mt-1 ${analysis.predictedPointChange >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                    {analysis.predictedPointChange >= 0 ? '+' : ''}{analysis.predictedPointChange} pts
-                  </div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">({analysis.expectedReturnPct >= 0 ? '+' : ''}{analysis.expectedReturnPct.toFixed(2)}%)</div>
-                </div>
-
-                <div className="bg-slate-950/80 p-4 rounded-xl border border-slate-800">
-                  <span className="text-xs text-slate-400 block font-bold uppercase">Expected Close Level</span>
-                  <div className="text-2xl font-black font-mono text-white mt-1">
-                    {analysis.predictedNextClose}
-                  </div>
-                  <div className="text-[11px] text-indigo-300 mt-0.5">Model Target Close</div>
-                </div>
-
-                <div className="bg-slate-950/80 p-4 rounded-xl border border-slate-800">
-                  <span className="text-xs text-slate-400 block font-bold uppercase">Probabilistic Band (1σ)</span>
-                  <div className="text-sm font-black font-mono text-cyan-300 mt-1">
-                    {analysis.downsideTarget} – {analysis.upsideTarget}
-                  </div>
-                  <div className="text-[10px] text-slate-400 mt-0.5">±{analysis.pointBand} pts (VIX {vix})</div>
-                </div>
-              </div>
-            </div>
-
-            {/* Institutional Analysis & Reasons */}
-            <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl text-white shadow-xl space-y-4">
-              <h3 className="text-sm font-bold uppercase tracking-wider text-slate-300 flex items-center space-x-2">
-                <Layers className="w-4 h-4 text-blue-400" />
-                <span>Institutional Flow Breakdown &amp; Reasoning</span>
-              </h3>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono">
-                <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
-                  <div className="font-bold text-emerald-400 uppercase">🟢 Supporting Factors</div>
-                  {analysis.supporting.length > 0 ? (
-                    <ul className="space-y-1.5 text-slate-300">
-                      {analysis.supporting.map((s, idx) => (
-                        <li key={idx} className="flex items-start space-x-1.5">
-                          <span className="text-emerald-400 font-bold">•</span>
-                          <span>{s}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="text-slate-500 italic">No strong bullish tailwinds detected.</p>
-                  )}
-                </div>
-
-                <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
-                  <div className="font-bold text-rose-400 uppercase">🔴 Opposing / Warning Factors</div>
-                  {analysis.opposing.length > 0 || analysis.warnings.length > 0 ? (
-                    <ul className="space-y-1.5 text-slate-300">
-                      {analysis.opposing.map((o, idx) => (
-                        <li key={idx} className="flex items-start space-x-1.5">
-                          <span className="text-rose-400 font-bold">•</span>
-                          <span>{o}</span>
-                        </li>
-                      ))}
-                      {analysis.warnings.map((w, idx) => (
-                        <li key={idx} className="flex items-start space-x-1.5 text-amber-300">
-                          <span className="font-bold">⚠️</span>
-                          <span>{w}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="text-slate-500 italic">No significant opposing warnings.</p>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 📈 TAB 2: BACKTEST & ACCURACY */}
-      {activeTab === 'backtest' && (
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-white shadow-xl space-y-6">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-4">
-            <div>
-              <h3 className="text-lg font-black">Historical Backtest &amp; Out-of-Sample Validation</h3>
-              <p className="text-xs text-slate-400 mt-0.5">Chronological walk-forward evaluation compared against simple benchmarks.</p>
-            </div>
-            <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-3 py-1 rounded-xl text-xs font-mono font-bold">
-              {backtestStats.sessionsCount} Sessions Loaded
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-slate-950 p-4 rounded-xl border border-slate-800">
-              <span className="text-xs text-slate-400 block font-bold">Directional Accuracy</span>
-              <div className="text-2xl font-black font-mono text-emerald-400 mt-1">{backtestStats.directionalAccuracy}%</div>
-              <div className="text-[10px] text-slate-500 mt-0.5">Out-of-sample walk-forward</div>
-            </div>
-
-            <div className="bg-slate-950 p-4 rounded-xl border border-slate-800">
-              <span className="text-xs text-slate-400 block font-bold">Mean Absolute Error (MAE)</span>
-              <div className="text-2xl font-black font-mono text-white mt-1">{backtestStats.maePoints} pts</div>
-              <div className="text-[10px] text-slate-500 mt-0.5">Point prediction precision</div>
-            </div>
-
-            <div className="bg-slate-950 p-4 rounded-xl border border-slate-800">
-              <span className="text-xs text-slate-400 block font-bold">Brier Score</span>
-              <div className="text-2xl font-black font-mono text-cyan-400 mt-1">{backtestStats.brierScore}</div>
-              <div className="text-[10px] text-slate-500 mt-0.5">Probability calibration metric</div>
-            </div>
-
-            <div className="bg-slate-950 p-4 rounded-xl border border-slate-800">
-              <span className="text-xs text-slate-400 block font-bold">Interval Coverage</span>
-              <div className="text-xl font-black font-mono text-amber-300 mt-1">{backtestStats.intervalCoverage}</div>
-              <div className="text-[10px] text-slate-500 mt-0.5">1-sigma VIX band capture</div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 🗂️ TAB 3: HISTORICAL RECORDS */}
-      {activeTab === 'history' && (
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-white shadow-xl space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-4">
-            <div>
-              <h3 className="text-lg font-black">Historical Session Records ({historicalData.length})</h3>
-              <p className="text-xs text-slate-400 mt-0.5">Stored FII/DII cash and derivatives data records.</p>
-            </div>
-            <button
-              onClick={() => {
-                setHistoricalData(SAMPLE_RECORDS);
-                localStorage.setItem('fii_dii_history_pro', JSON.stringify(SAMPLE_RECORDS));
-              }}
-              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-bold border border-slate-700 cursor-pointer"
+            {/* Primary Verdict Banner */}
+            <div
+              className={`rounded-xl p-5 border flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+                latestPrediction.verdict === 'BULLISH'
+                  ? 'bg-emerald-50 border-emerald-300'
+                  : latestPrediction.verdict === 'BEARISH'
+                    ? 'bg-rose-50 border-rose-300'
+                    : 'bg-amber-50/80 border-amber-300'
+              }`}
             >
-              Reset to Sample Records
-            </button>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs font-mono">
-              <thead>
-                <tr className="border-b border-slate-800 text-slate-400">
-                  <th className="p-3">Date</th>
-                  <th className="p-3">FII Cash (₹ Cr)</th>
-                  <th className="p-3">DII Cash (₹ Cr)</th>
-                  <th className="p-3">FII F&amp;O (₹ Cr)</th>
-                  <th className="p-3">Nifty Close</th>
-                  <th className="p-3">India VIX</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60 text-slate-300">
-                {historicalData.map(rec => (
-                  <tr key={rec.id} className="hover:bg-slate-800/40">
-                    <td className="p-3 font-bold">{rec.date}</td>
-                    <td className={`p-3 font-bold ${rec.fiiCash >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {rec.fiiCash >= 0 ? '+' : ''}{rec.fiiCash}
-                    </td>
-                    <td className={`p-3 font-bold ${rec.diiCash >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {rec.diiCash >= 0 ? '+' : ''}{rec.diiCash}
-                    </td>
-                    <td className="p-3">
-                      {rec.foMissing ? (
-                        <span className="text-amber-300 bg-amber-500/20 px-2 py-0.5 rounded text-[10px]">Missing</span>
-                      ) : (
-                        <span className={rec.fiiFo && rec.fiiFo >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
-                          {(rec.fiiFo || 0) >= 0 ? '+' : ''}{rec.fiiFo}
+              <div className="flex items-start space-x-3.5">
+                <div
+                  className={`p-2.5 rounded-lg border shrink-0 ${
+                    latestPrediction.verdict === 'BULLISH'
+                      ? 'bg-emerald-600 border-emerald-700 text-white'
+                      : latestPrediction.verdict === 'BEARISH'
+                        ? 'bg-rose-600 border-rose-700 text-white'
+                        : 'bg-amber-600 border-amber-700 text-white'
+                  }`}
+                >
+                  {latestPrediction.verdict === 'BULLISH' ? (
+                    <TrendingUp className="w-6 h-6" />
+                  ) : latestPrediction.verdict === 'BEARISH' ? (
+                    <TrendingDown className="w-6 h-6" />
+                  ) : (
+                    <Minus className="w-6 h-6" />
+                  )}
+                </div>
+                <div className="space-y-1">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                    Prediction for Next Trading Session
+                  </div>
+                  <div
+                    className={`text-2xl font-black tracking-tight ${
+                      latestPrediction.verdict === 'BULLISH'
+                        ? 'text-emerald-800'
+                        : latestPrediction.verdict === 'BEARISH'
+                          ? 'text-rose-800'
+                          : 'text-amber-900'
+                    }`}
+                  >
+                    {latestPrediction.verdictLabel}
+                  </div>
+                  <p className="text-xs text-slate-700 leading-relaxed max-w-2xl">
+                    {latestPrediction.verdictReason}
+                  </p>
+                  {latestPrediction.compositeTrend && (
+                    <div className="pt-1 flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-semibold text-slate-600">Composite Trend:</span>
+                      <span
+                        className={`font-bold ${
+                          latestPrediction.compositeTrend.includes('BULLISH')
+                            ? 'text-emerald-800'
+                            : latestPrediction.compositeTrend.includes('BEARISH')
+                              ? 'text-rose-800'
+                              : 'text-slate-700'
+                        }`}
+                      >
+                        {latestPrediction.compositeTrend} (
+                        {(latestPrediction.compositeScore ?? 0) >= 0 ? '+' : ''}
+                        {latestPrediction.compositeScore}/{latestPrediction.compositeMaxScore})
+                      </span>
+                      {latestPrediction.compositeReason && (
+                        <span className="text-[11px] font-mono text-slate-600">
+                          — {latestPrediction.compositeReason}
                         </span>
                       )}
-                    </td>
-                    <td className="p-3 font-bold text-white">₹{rec.niftyClose}</td>
-                    <td className="p-3">{rec.indiaVix || '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+                    </div>
+                  )}
+                </div>
+              </div>
 
-      {/* 📁 TAB 4: CSV IMPORT & EXPORT */}
-      {activeTab === 'import_export' && (
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-white shadow-xl space-y-6">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-4">
-            <div>
-              <h3 className="text-lg font-black">CSV Data Import &amp; Export Facility</h3>
-              <p className="text-xs text-slate-400 mt-0.5">Import historical sessions or export your stored dataset.</p>
+              {/* Dhan HQ NIFTY Level Box */}
+              <div className="bg-white border border-slate-200 rounded-lg px-4 py-3 shrink-0 min-w-[210px]">
+                <div className="text-[11px] font-semibold text-slate-500 uppercase">
+                  Dhan HQ NIFTY 50 ({latestPrediction.displayDate})
+                </div>
+                <div className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-0.5">
+                  {formatPrice(latestPrediction.niftyClose)}
+                </div>
+                <div className="flex items-center justify-between text-xs font-mono tabular-nums mt-1">
+                  {latestPrediction.niftyChange !== null ? (
+                    <span
+                      className={
+                        latestPrediction.niftyChange >= 0
+                          ? 'text-emerald-700 font-semibold'
+                          : 'text-rose-700 font-semibold'
+                      }
+                    >
+                      {latestPrediction.niftyChange >= 0 ? '+' : ''}
+                      {latestPrediction.niftyChange} ({latestPrediction.niftyChangePct}%)
+                    </span>
+                  ) : (
+                    <span className="text-slate-400">EOD Close</span>
+                  )}
+                  {latestPrediction.indiaVix !== null && (
+                    <span className="text-slate-500">VIX: {latestPrediction.indiaVix}</span>
+                  )}
+                </div>
+              </div>
             </div>
-            <button
-              onClick={handleExportCsv}
-              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold shadow-md transition-all cursor-pointer flex items-center space-x-1.5"
-            >
-              <Download className="w-4 h-4" />
-              <span>Export CSV dataset</span>
-            </button>
+
+            {latestPrediction.nextDayOutcome && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+                <div className="flex items-center space-x-2 text-slate-700">
+                  <History className="w-4 h-4 text-slate-500 shrink-0" />
+                  <span>
+                    <strong>Next Trading Day ({latestPrediction.nextDayOutcome.nextTradingDate}):</strong>{' '}
+                    NIFTY closed at{' '}
+                    <strong className="font-mono">{formatPrice(latestPrediction.nextDayOutcome.nextNiftyClose)}</strong>{' '}
+                    (
+                    <span
+                      className={`font-mono font-bold ${
+                        (latestPrediction.nextDayOutcome.nextNiftyPoints || 0) >= 0
+                          ? 'text-emerald-700'
+                          : 'text-rose-700'
+                      }`}
+                    >
+                      {(latestPrediction.nextDayOutcome.nextNiftyPoints || 0) >= 0 ? '+' : ''}
+                      {latestPrediction.nextDayOutcome.nextNiftyPoints} pts /{' '}
+                      {(latestPrediction.nextDayOutcome.nextNiftyReturnPct || 0) >= 0 ? '+' : ''}
+                      {latestPrediction.nextDayOutcome.nextNiftyReturnPct}%
+                    </span>
+                    )
+                  </span>
+                </div>
+                <div className="font-bold">
+                  Verdict Result:{' '}
+                  <span
+                    className={
+                      latestPrediction.nextDayOutcome.outcome === 'CORRECT'
+                        ? 'text-emerald-700'
+                        : latestPrediction.nextDayOutcome.outcome === 'WRONG'
+                          ? 'text-rose-700'
+                          : 'text-slate-600'
+                    }
+                  >
+                    {latestPrediction.nextDayOutcome.outcome}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Key Institutional Figures (4 Verdict Inputs + FII Derivatives + Participant OI Long/Short Ratio) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {/* FII Cash Market */}
+              <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-600">FII Cash Market</span>
+                  <span
+                    className={`font-bold ${
+                      latestPrediction.fiiCash > 0
+                        ? 'text-emerald-700'
+                        : latestPrediction.fiiCash < 0
+                          ? 'text-rose-700'
+                          : 'text-slate-600'
+                    }`}
+                  >
+                    {latestPrediction.fiiCash > 0 ? 'Positive' : latestPrediction.fiiCash < 0 ? 'Negative' : 'Flat'}
+                  </span>
+                </div>
+                <div
+                  className={`text-xl font-bold font-mono tabular-nums ${
+                    latestPrediction.fiiCash >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                  }`}
+                >
+                  {formatCrores(latestPrediction.fiiCash)}
+                </div>
+                {latestPrediction.fiiCashBuy !== null && latestPrediction.fiiCashSell !== null && (
+                  <div className="text-[11px] font-mono tabular-nums text-slate-500">
+                    Buy ₹{latestPrediction.fiiCashBuy?.toLocaleString('en-IN')} · Sell ₹
+                    {latestPrediction.fiiCashSell?.toLocaleString('en-IN')}
+                  </div>
+                )}
+              </div>
+
+              {/* DII Cash Market */}
+              <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-600">DII Cash Market</span>
+                  <span
+                    className={`font-bold ${
+                      latestPrediction.diiCash > 0
+                        ? 'text-emerald-700'
+                        : latestPrediction.diiCash < 0
+                          ? 'text-rose-700'
+                          : 'text-slate-600'
+                    }`}
+                  >
+                    {latestPrediction.diiCash > 0 ? 'Positive' : latestPrediction.diiCash < 0 ? 'Negative' : 'Flat'}
+                  </span>
+                </div>
+                <div
+                  className={`text-xl font-bold font-mono tabular-nums ${
+                    latestPrediction.diiCash >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                  }`}
+                >
+                  {formatCrores(latestPrediction.diiCash)}
+                </div>
+                {latestPrediction.diiCashBuy !== null && latestPrediction.diiCashSell !== null && (
+                  <div className="text-[11px] font-mono tabular-nums text-slate-500">
+                    Buy ₹{latestPrediction.diiCashBuy?.toLocaleString('en-IN')} · Sell ₹
+                    {latestPrediction.diiCashSell?.toLocaleString('en-IN')}
+                  </div>
+                )}
+              </div>
+
+              {/* FII Index Futures */}
+              <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-600">FII Index Futures</span>
+                  <span
+                    className={`font-bold ${
+                      latestPrediction.fiiIndexFutures > 0
+                        ? 'text-emerald-700'
+                        : latestPrediction.fiiIndexFutures < 0
+                          ? 'text-rose-700'
+                          : 'text-slate-600'
+                    }`}
+                  >
+                    {latestPrediction.fiiIndexFutures > 0
+                      ? 'Positive'
+                      : latestPrediction.fiiIndexFutures < 0
+                        ? 'Negative'
+                        : 'Flat'}
+                  </span>
+                </div>
+                <div
+                  className={`text-xl font-bold font-mono tabular-nums ${
+                    latestPrediction.fiiIndexFutures >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                  }`}
+                >
+                  {formatCrores(latestPrediction.fiiIndexFutures)}
+                </div>
+                {latestPrediction.fiiIndexFuturesBuy !== null &&
+                  latestPrediction.fiiIndexFuturesSell !== null && (
+                    <div className="text-[11px] font-mono tabular-nums text-slate-500">
+                      Buy ₹{latestPrediction.fiiIndexFuturesBuy?.toLocaleString('en-IN')} · Sell ₹
+                      {latestPrediction.fiiIndexFuturesSell?.toLocaleString('en-IN')}
+                    </div>
+                  )}
+              </div>
+
+              {/* FII Stock Futures */}
+              <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-600">FII Stock Futures</span>
+                  <span
+                    className={`font-bold ${
+                      latestPrediction.fiiStockFutures === null || latestPrediction.fiiStockFutures === undefined
+                        ? 'text-slate-400'
+                        : latestPrediction.fiiStockFutures > 0
+                          ? 'text-emerald-700'
+                          : latestPrediction.fiiStockFutures < 0
+                            ? 'text-rose-700'
+                            : 'text-slate-600'
+                    }`}
+                  >
+                    {latestPrediction.fiiStockFutures === null || latestPrediction.fiiStockFutures === undefined
+                      ? 'N/A'
+                      : latestPrediction.fiiStockFutures > 0
+                        ? 'Positive'
+                        : latestPrediction.fiiStockFutures < 0
+                          ? 'Negative'
+                          : 'Flat'}
+                  </span>
+                </div>
+                <div
+                  className={`text-xl font-bold font-mono tabular-nums ${
+                    latestPrediction.fiiStockFutures === null || latestPrediction.fiiStockFutures === undefined
+                      ? 'text-slate-400'
+                      : latestPrediction.fiiStockFutures >= 0
+                        ? 'text-emerald-700'
+                        : 'text-rose-700'
+                  }`}
+                >
+                  {formatCrores(latestPrediction.fiiStockFutures)}
+                </div>
+                {latestPrediction.fiiStockFuturesBuy !== null &&
+                  latestPrediction.fiiStockFuturesBuy !== undefined &&
+                  latestPrediction.fiiStockFuturesSell !== null &&
+                  latestPrediction.fiiStockFuturesSell !== undefined && (
+                    <div className="text-[11px] font-mono tabular-nums text-slate-500">
+                      Buy ₹{latestPrediction.fiiStockFuturesBuy.toLocaleString('en-IN')} · Sell ₹
+                      {latestPrediction.fiiStockFuturesSell.toLocaleString('en-IN')}
+                    </div>
+                  )}
+              </div>
+
+              {/* FII Index Options */}
+              <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-600">FII Index Options</span>
+                  <span
+                    className={`font-bold ${
+                      latestPrediction.fiiIndexOptions === null || latestPrediction.fiiIndexOptions === undefined
+                        ? 'text-slate-400'
+                        : latestPrediction.fiiIndexOptions > 0
+                          ? 'text-emerald-700'
+                          : latestPrediction.fiiIndexOptions < 0
+                            ? 'text-rose-700'
+                            : 'text-slate-600'
+                    }`}
+                  >
+                    {latestPrediction.fiiIndexOptions === null || latestPrediction.fiiIndexOptions === undefined
+                      ? 'N/A'
+                      : latestPrediction.fiiIndexOptions > 0
+                        ? 'Positive'
+                        : latestPrediction.fiiIndexOptions < 0
+                          ? 'Negative'
+                          : 'Flat'}
+                  </span>
+                </div>
+                <div
+                  className={`text-xl font-bold font-mono tabular-nums ${
+                    latestPrediction.fiiIndexOptions === null || latestPrediction.fiiIndexOptions === undefined
+                      ? 'text-slate-400'
+                      : latestPrediction.fiiIndexOptions >= 0
+                        ? 'text-emerald-700'
+                        : 'text-rose-700'
+                  }`}
+                >
+                  {formatCrores(latestPrediction.fiiIndexOptions)}
+                </div>
+                {latestPrediction.fiiIndexOptionsBuy !== null &&
+                  latestPrediction.fiiIndexOptionsBuy !== undefined &&
+                  latestPrediction.fiiIndexOptionsSell !== null &&
+                  latestPrediction.fiiIndexOptionsSell !== undefined && (
+                    <div className="text-[11px] font-mono tabular-nums text-slate-500">
+                      Buy ₹{latestPrediction.fiiIndexOptionsBuy.toLocaleString('en-IN')} · Sell ₹
+                      {latestPrediction.fiiIndexOptionsSell.toLocaleString('en-IN')}
+                    </div>
+                  )}
+              </div>
+
+              {/* FII Index Futures Long/Short Ratio (NSE Participant OI) */}
+              <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-600">FII Long ÷ Short</span>
+                  <span
+                    className={`font-bold ${
+                      latestPrediction.fiiLongRatioPct === null || latestPrediction.fiiLongRatioPct === undefined
+                        ? 'text-slate-400'
+                        : latestPrediction.fiiLongRatioPct >= 50
+                          ? 'text-emerald-700'
+                          : 'text-rose-700'
+                    }`}
+                  >
+                    {latestPrediction.fiiLongRatioPct === null || latestPrediction.fiiLongRatioPct === undefined
+                      ? 'N/A'
+                      : latestPrediction.fiiLongRatioPct >= 50
+                        ? 'Net Long'
+                        : 'Net Short'}
+                  </span>
+                </div>
+                <div
+                  className={`text-xl font-bold font-mono tabular-nums flex items-baseline justify-between gap-2 ${
+                    latestPrediction.fiiLongShortRatio === null || latestPrediction.fiiLongShortRatio === undefined
+                      ? 'text-slate-400'
+                      : latestPrediction.fiiLongShortRatio >= 1
+                        ? 'text-emerald-700'
+                        : 'text-rose-700'
+                  }`}
+                >
+                  <span>
+                    {latestPrediction.fiiLongShortRatio !== null && latestPrediction.fiiLongShortRatio !== undefined
+                      ? latestPrediction.fiiLongShortRatio.toFixed(2)
+                      : '—'}
+                  </span>
+                  {latestPrediction.fiiLongRatioPct !== null && latestPrediction.fiiLongRatioPct !== undefined && (
+                    <span className="text-xs font-semibold text-slate-600">
+                      ({latestPrediction.fiiLongRatioPct.toFixed(2)}% Long)
+                    </span>
+                  )}
+                </div>
+                {latestPrediction.fiiIndexFutureLong !== null &&
+                  latestPrediction.fiiIndexFutureLong !== undefined &&
+                  latestPrediction.fiiIndexFutureShort !== null &&
+                  latestPrediction.fiiIndexFutureShort !== undefined && (
+                    <div className="text-[11px] font-mono tabular-nums text-slate-500">
+                      {latestPrediction.fiiIndexFutureLong.toLocaleString('en-IN')} L ÷{' '}
+                      {latestPrediction.fiiIndexFutureShort.toLocaleString('en-IN')} S
+                    </div>
+                  )}
+              </div>
+
+              {/* Overall Combined Cash Flow */}
+              <div className="bg-slate-50 border border-slate-300 rounded-xl p-4 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-slate-800">Combined Cash Flow</span>
+                  <span
+                    className={`font-bold ${
+                      latestPrediction.combinedCash > 0
+                        ? 'text-emerald-700'
+                        : latestPrediction.combinedCash < 0
+                          ? 'text-rose-700'
+                          : 'text-slate-600'
+                    }`}
+                  >
+                    {latestPrediction.combinedCash > 0
+                      ? 'Positive'
+                      : latestPrediction.combinedCash < 0
+                        ? 'Negative'
+                        : 'Flat'}
+                  </span>
+                </div>
+                <div
+                  className={`text-xl font-bold font-mono tabular-nums ${
+                    latestPrediction.combinedCash >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                  }`}
+                >
+                  {formatCrores(latestPrediction.combinedCash)}
+                </div>
+                <div className="text-[11px] font-mono text-slate-500">FII Cash + DII Cash Net</div>
+              </div>
+            </div>
+
+            {/* 4/4 Formula Checklist */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="border border-slate-200 rounded-xl p-4 space-y-2.5 bg-white">
+                <div className="flex items-center justify-between text-xs font-bold text-slate-800">
+                  <span>Bullish Checklist (All 4 Must Be Positive)</span>
+                  <span className="font-mono tabular-nums text-emerald-700">
+                    {latestPrediction.formulaChecks.bullishPassedCount} / 4
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  {[
+                    {
+                      label: 'FII Cash > 0',
+                      ok: latestPrediction.formulaChecks.fiiCashPositive,
+                    },
+                    {
+                      label: 'DII Cash > 0',
+                      ok: latestPrediction.formulaChecks.diiCashPositive,
+                    },
+                    {
+                      label: 'FII Index Fut > 0',
+                      ok: latestPrediction.formulaChecks.fiiIndexFuturesPositive,
+                    },
+                    {
+                      label: 'Combined Cash > 0',
+                      ok: latestPrediction.formulaChecks.combinedCashPositive,
+                    },
+                  ].map((item) => (
+                    <div
+                      key={item.label}
+                      className={`flex items-center space-x-1.5 px-2.5 py-1.5 rounded-md border ${
+                        item.ok
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          : 'bg-slate-50 border-slate-200 text-slate-500'
+                      }`}
+                    >
+                      {item.ok ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      ) : (
+                        <XCircle className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      )}
+                      <span className="font-medium">{item.label}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="border border-slate-200 rounded-xl p-4 space-y-2.5 bg-white">
+                <div className="flex items-center justify-between text-xs font-bold text-slate-800">
+                  <span>Bearish Checklist (All 4 Must Be Negative)</span>
+                  <span className="font-mono tabular-nums text-rose-700">
+                    {latestPrediction.formulaChecks.bearishPassedCount} / 4
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  {[
+                    {
+                      label: 'FII Cash < 0',
+                      ok: latestPrediction.formulaChecks.fiiCashNegative,
+                    },
+                    {
+                      label: 'DII Cash < 0',
+                      ok: latestPrediction.formulaChecks.diiCashNegative,
+                    },
+                    {
+                      label: 'FII Index Fut < 0',
+                      ok: latestPrediction.formulaChecks.fiiIndexFuturesNegative,
+                    },
+                    {
+                      label: 'Combined Cash < 0',
+                      ok: latestPrediction.formulaChecks.combinedCashNegative,
+                    },
+                  ].map((item) => (
+                    <div
+                      key={item.label}
+                      className={`flex items-center space-x-1.5 px-2.5 py-1.5 rounded-md border ${
+                        item.ok
+                          ? 'bg-rose-50 border-rose-200 text-rose-800'
+                          : 'bg-slate-50 border-slate-200 text-slate-500'
+                      }`}
+                    >
+                      {item.ok ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                      ) : (
+                        <XCircle className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      )}
+                      <span className="font-medium">{item.label}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Section 2: Historical Backtest (1 Week, 1 Month, 90 Days, 180 Days) */}
+      <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+          <div>
+            <h3 className="text-base font-bold text-slate-900 flex items-center space-x-2">
+              <History className="w-4 h-4 text-blue-600" />
+              <span>Historical FII / DII &amp; Index Futures Backtest</span>
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Compares our 4-condition tomorrow verdict against actual next-day NIFTY direction over 1 Week, 1 Month, 90, and 180 days.
+            </p>
           </div>
 
-          <div className="space-y-3">
-            <label className="block text-xs font-bold text-slate-300">Paste CSV Content (Date, FII_Cash, DII_Cash, FII_FO, FO_Missing, Nifty_Close, India_VIX)</label>
-            <textarea
-              rows={6}
-              value={csvText}
-              onChange={(e) => setCsvText(e.target.value)}
-              placeholder="2026-06-04,-1500,2400,-5000,false,22800,14.1"
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs font-mono text-white focus:outline-none focus:border-blue-500"
-            />
+          <div className="flex flex-wrap items-center gap-2">
+            {LOOKBACK_PRESETS.map((preset) => (
+              <button
+                key={preset.days}
+                type="button"
+                disabled={isBacktesting}
+                onClick={() => handleRunBacktest(preset.days)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer disabled:opacity-60 ${
+                  lookbackDays === preset.days
+                    ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                {preset.short}
+              </button>
+            ))}
+
             <button
-              onClick={handleImportCsv}
-              className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold shadow-md transition-all cursor-pointer flex items-center space-x-1.5"
+              type="button"
+              onClick={() => handleRunBacktest(lookbackDays)}
+              disabled={isBacktesting}
+              className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white cursor-pointer disabled:opacity-60"
             >
-              <Upload className="w-4 h-4" />
-              <span>Import CSV Records</span>
+              <RefreshCw className={`w-3.5 h-3.5 ${isBacktesting ? 'animate-spin' : ''}`} />
+              <span>{isBacktesting ? 'Running...' : 'Refresh'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              disabled={!backtestData?.rows?.length}
+              className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 cursor-pointer disabled:opacity-50"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>CSV</span>
             </button>
           </div>
         </div>
+
+        {backtestError && (
+          <div className="flex items-center space-x-2 px-4 py-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{backtestError}</span>
+          </div>
+        )}
+
+        {backtestData?.summary && (
+          <>
+            {/* Backtest Summary KPI Strip */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4">
+                <div className="text-[11px] font-semibold uppercase text-slate-500">
+                  Window Analyzed ({backtestData.summary.lookbackDays}D)
+                </div>
+                <div className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
+                  {backtestData.summary.totalSessions} Sessions
+                </div>
+                <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                  {backtestData.summary.fromDate} → {backtestData.summary.toDate}
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-xl p-4">
+                <div className="text-[11px] font-semibold uppercase text-slate-500">
+                  Bullish Verdict Win Rate
+                </div>
+                <div className="text-xl font-bold font-mono tabular-nums text-emerald-700 mt-1">
+                  {backtestData.summary.bullishWinRatePct !== null
+                    ? `${backtestData.summary.bullishWinRatePct}%`
+                    : '—'}
+                </div>
+                <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                  {backtestData.summary.bullishWins} / {backtestData.summary.bullishSignals} signals · Avg{' '}
+                  {backtestData.summary.avgReturnOnBullishPct !== null
+                    ? `${backtestData.summary.avgReturnOnBullishPct >= 0 ? '+' : ''}${backtestData.summary.avgReturnOnBullishPct}%`
+                    : '—'}
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-xl p-4">
+                <div className="text-[11px] font-semibold uppercase text-slate-500">
+                  Bearish Verdict Win Rate
+                </div>
+                <div className="text-xl font-bold font-mono tabular-nums text-rose-700 mt-1">
+                  {backtestData.summary.bearishWinRatePct !== null
+                    ? `${backtestData.summary.bearishWinRatePct}%`
+                    : '—'}
+                </div>
+                <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                  {backtestData.summary.bearishWins} / {backtestData.summary.bearishSignals} signals · Avg{' '}
+                  {backtestData.summary.avgReturnOnBearishPct !== null
+                    ? `${backtestData.summary.avgReturnOnBearishPct >= 0 ? '+' : ''}${backtestData.summary.avgReturnOnBearishPct}%`
+                    : '—'}
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-xl p-4">
+                <div className="text-[11px] font-semibold uppercase text-slate-500">
+                  Overall Directional Accuracy
+                </div>
+                <div className="text-xl font-bold font-mono tabular-nums text-blue-700 mt-1">
+                  {backtestData.summary.overallWinRatePct !== null
+                    ? `${backtestData.summary.overallWinRatePct}%`
+                    : '—'}
+                </div>
+                <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                  {backtestData.summary.totalDirectionalWins} / {backtestData.summary.totalDirectionalSignals} directional ·{' '}
+                  {backtestData.summary.neutralDays} Neutral
+                </div>
+              </div>
+            </div>
+
+            {/* Filter & Source Strip */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-slate-500 font-semibold mr-1">Filter Verdict:</span>
+                {(['ALL', 'BULLISH', 'BEARISH', 'NEUTRAL'] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setVerdictFilter(f)}
+                    className={`px-2.5 py-1 rounded-md font-semibold border cursor-pointer transition-colors ${
+                      verdictFilter === f
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {f === 'ALL' ? `All (${backtestData.rows.length})` : f}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center space-x-1.5 text-[11px] text-slate-500 font-mono">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                <span>NIFTY Source: {backtestData.summary.niftySource}</span>
+              </div>
+            </div>
+
+            {/* Row-by-Row Backtest Table */}
+            <div className="border border-slate-200 rounded-xl overflow-hidden">
+              <div className="overflow-x-auto max-h-[540px]">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 sticky top-0 z-10 text-slate-600 uppercase text-[11px]">
+                    <tr>
+                      <th className="py-2.5 px-3 font-semibold">Date</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">FII Cash</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">DII Cash</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Combined Cash</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">FII Idx Futures</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">FII Stk Futures</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">FII Idx Options</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">FII Long %</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Long ÷ Short</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">NIFTY Close</th>
+                      <th className="py-2.5 px-3 font-semibold">Tomorrow Verdict</th>
+                      <th className="py-2.5 px-3 font-semibold">Composite Trend</th>
+                      <th className="py-2.5 px-3 font-semibold">Next Trading Day</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Next-Day NIFTY Move</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Outcome</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
+                    {filteredBacktestRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={15} className="py-8 text-center text-slate-500 font-sans">
+                          No sessions match the selected verdict filter in this {lookbackDays}-day window.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredBacktestRows.map((row) => (
+                        <tr
+                          key={row.date}
+                          onClick={() => handleLookupCalendarDate(row.date)}
+                          title={`Click to view ${row.displayDate} details in predictor`}
+                          className={`hover:bg-blue-50/60 transition-colors cursor-pointer ${
+                            latestPrediction?.date === row.date ? 'bg-blue-50/80' : ''
+                          }`}
+                        >
+                          <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">
+                            <div className="flex items-center space-x-1.5">
+                              <Calendar className="w-3 h-3 text-slate-400" />
+                              <span>{row.displayDate}</span>
+                            </div>
+                          </td>
+                          <td
+                            className={`py-2.5 px-3 text-right whitespace-nowrap font-semibold ${
+                              row.fiiCash > 0 ? 'text-emerald-700' : row.fiiCash < 0 ? 'text-rose-700' : 'text-slate-600'
+                            }`}
+                          >
+                            {formatCrores(row.fiiCash)}
+                          </td>
+                          <td
+                            className={`py-2.5 px-3 text-right whitespace-nowrap font-semibold ${
+                              row.diiCash > 0 ? 'text-emerald-700' : row.diiCash < 0 ? 'text-rose-700' : 'text-slate-600'
+                            }`}
+                          >
+                            {formatCrores(row.diiCash)}
+                          </td>
+                          <td
+                            className={`py-2.5 px-3 text-right whitespace-nowrap font-bold ${
+                              row.combinedCash > 0
+                                ? 'text-emerald-700'
+                                : row.combinedCash < 0
+                                  ? 'text-rose-700'
+                                  : 'text-slate-600'
+                            }`}
+                          >
+                            {formatCrores(row.combinedCash)}
+                          </td>
+                          <td
+                            className={`py-2.5 px-3 text-right whitespace-nowrap font-semibold ${
+                              row.fiiIndexFutures > 0
+                                ? 'text-emerald-700'
+                                : row.fiiIndexFutures < 0
+                                  ? 'text-rose-700'
+                                  : 'text-slate-600'
+                            }`}
+                          >
+                            {formatCrores(row.fiiIndexFutures)}
+                          </td>
+                          <td
+                            className={`py-2.5 px-3 text-right whitespace-nowrap font-semibold ${
+                              row.fiiStockFutures === null || row.fiiStockFutures === undefined
+                                ? 'text-slate-400'
+                                : row.fiiStockFutures > 0
+                                  ? 'text-emerald-700'
+                                  : row.fiiStockFutures < 0
+                                    ? 'text-rose-700'
+                                    : 'text-slate-600'
+                            }`}
+                          >
+                            {row.fiiStockFutures !== null && row.fiiStockFutures !== undefined
+                              ? `${formatCrores(row.fiiStockFutures)} (${row.fiiStockFutures > 0 ? 'Pos' : row.fiiStockFutures < 0 ? 'Neg' : 'Flat'})`
+                              : '—'}
+                          </td>
+                          <td
+                            className={`py-2.5 px-3 text-right whitespace-nowrap font-semibold ${
+                              row.fiiIndexOptions === null || row.fiiIndexOptions === undefined
+                                ? 'text-slate-400'
+                                : row.fiiIndexOptions > 0
+                                  ? 'text-emerald-700'
+                                  : row.fiiIndexOptions < 0
+                                    ? 'text-rose-700'
+                                    : 'text-slate-600'
+                            }`}
+                          >
+                            {row.fiiIndexOptions !== null && row.fiiIndexOptions !== undefined
+                              ? `${formatCrores(row.fiiIndexOptions)} (${row.fiiIndexOptions > 0 ? 'Pos' : row.fiiIndexOptions < 0 ? 'Neg' : 'Flat'})`
+                              : '—'}
+                          </td>
+                          <td
+                            className={`py-2.5 px-3 text-right whitespace-nowrap font-semibold ${
+                              row.fiiLongRatioPct === null || row.fiiLongRatioPct === undefined
+                                ? 'text-slate-400'
+                                : row.fiiLongRatioPct >= 50
+                                  ? 'text-emerald-700'
+                                  : 'text-rose-700'
+                            }`}
+                            title={
+                              row.fiiIndexFutureLong !== null &&
+                              row.fiiIndexFutureLong !== undefined &&
+                              row.fiiIndexFutureShort !== null &&
+                              row.fiiIndexFutureShort !== undefined
+                                ? `Long: ${row.fiiIndexFutureLong.toLocaleString('en-IN')} · Short: ${row.fiiIndexFutureShort.toLocaleString('en-IN')} contracts`
+                                : undefined
+                            }
+                          >
+                            {row.fiiLongRatioPct !== null && row.fiiLongRatioPct !== undefined
+                              ? `${row.fiiLongRatioPct.toFixed(2)}%`
+                              : '—'}
+                          </td>
+                          <td
+                            className={`py-2.5 px-3 text-right whitespace-nowrap font-bold ${
+                              row.fiiLongShortRatio === null || row.fiiLongShortRatio === undefined
+                                ? 'text-slate-400'
+                                : row.fiiLongShortRatio >= 1
+                                  ? 'text-emerald-700'
+                                  : 'text-rose-700'
+                            }`}
+                            title={
+                              row.fiiIndexFutureLong !== null &&
+                              row.fiiIndexFutureLong !== undefined &&
+                              row.fiiIndexFutureShort !== null &&
+                              row.fiiIndexFutureShort !== undefined &&
+                              row.fiiLongShortRatio !== null &&
+                              row.fiiLongShortRatio !== undefined
+                                ? `${row.fiiIndexFutureLong.toLocaleString('en-IN')} ÷ ${row.fiiIndexFutureShort.toLocaleString('en-IN')} = ${row.fiiLongShortRatio.toFixed(2)}`
+                                : undefined
+                            }
+                          >
+                            {row.fiiLongShortRatio !== null && row.fiiLongShortRatio !== undefined
+                              ? row.fiiLongShortRatio.toFixed(2)
+                              : '—'}
+                          </td>
+                          <td className="py-2.5 px-3 text-right whitespace-nowrap text-slate-800">
+                            {formatPrice(row.niftyClose)}
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap font-sans">
+                            <span
+                              className={`inline-flex items-center space-x-1 font-bold text-xs ${
+                                row.verdict === 'BULLISH'
+                                  ? 'text-emerald-700'
+                                  : row.verdict === 'BEARISH'
+                                    ? 'text-rose-700'
+                                    : 'text-amber-700'
+                              }`}
+                            >
+                              {row.verdict === 'BULLISH' ? (
+                                <ArrowUpRight className="w-3.5 h-3.5" />
+                              ) : row.verdict === 'BEARISH' ? (
+                                <ArrowDownRight className="w-3.5 h-3.5" />
+                              ) : (
+                                <Minus className="w-3.5 h-3.5" />
+                              )}
+                              <span>{row.verdict}</span>
+                            </span>
+                          </td>
+                          <td
+                            className="py-2.5 px-3 whitespace-nowrap font-sans"
+                            title={row.compositeReason || undefined}
+                          >
+                            {row.compositeTrend ? (
+                              <span
+                                className={`inline-flex items-center space-x-1 font-bold text-xs ${
+                                  row.compositeTrend.includes('BULLISH')
+                                    ? 'text-emerald-700'
+                                    : row.compositeTrend.includes('BEARISH')
+                                      ? 'text-rose-700'
+                                      : 'text-slate-600'
+                                }`}
+                              >
+                                {row.compositeTrend.includes('BULLISH') ? (
+                                  <ArrowUpRight className="w-3.5 h-3.5" />
+                                ) : row.compositeTrend.includes('BEARISH') ? (
+                                  <ArrowDownRight className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Minus className="w-3.5 h-3.5" />
+                                )}
+                                <span>{row.compositeTrend}</span>
+                                {row.compositeScore !== undefined && row.compositeMaxScore !== undefined && (
+                                  <span className="font-mono text-[11px] opacity-80">
+                                    ({row.compositeScore >= 0 ? '+' : ''}
+                                    {row.compositeScore}/{row.compositeMaxScore})
+                                  </span>
+                                )}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap text-slate-600">
+                            {row.nextTradingDate || 'Next Session Pending'}
+                          </td>
+                          <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                            {row.nextNiftyPoints !== null && row.nextNiftyReturnPct !== null ? (
+                              <span
+                                className={
+                                  row.nextNiftyPoints > 0
+                                    ? 'text-emerald-700 font-semibold'
+                                    : row.nextNiftyPoints < 0
+                                      ? 'text-rose-700 font-semibold'
+                                      : 'text-slate-600'
+                                }
+                              >
+                                {row.nextNiftyPoints >= 0 ? '+' : ''}
+                                {row.nextNiftyPoints} pts ({row.nextNiftyReturnPct >= 0 ? '+' : ''}
+                                {row.nextNiftyReturnPct}%)
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">Pending</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-right whitespace-nowrap font-sans">
+                            {row.outcome === 'CORRECT' ? (
+                              <span className="text-emerald-700 font-bold">CORRECT</span>
+                            ) : row.outcome === 'WRONG' ? (
+                              <span className="text-rose-700 font-bold">WRONG</span>
+                            ) : row.outcome === 'NEUTRAL' ? (
+                              <span className="text-slate-500 font-medium">NEUTRAL</span>
+                            ) : (
+                              <span className="text-blue-700 font-semibold">PENDING</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+        </>
       )}
     </div>
   );

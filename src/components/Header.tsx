@@ -1,5 +1,5 @@
 import React from 'react';
-import { Key, Calculator, Download, Upload, RefreshCw, ShieldCheck, Calendar, Lock, Clock, PauseCircle, Zap, Moon, Target, Compass, Flame, Star } from 'lucide-react';
+import { Key, Calculator, Download, Upload, RefreshCw, ShieldCheck, Calendar, Lock, Clock, PauseCircle, Zap, Moon, Target, Compass, Flame, Star, Sparkles, TrendingUp } from 'lucide-react';
 import { DhanApiCredentials } from '../types';
 
 interface HeaderProps {
@@ -8,6 +8,7 @@ interface HeaderProps {
   onOpenManualCalc: () => void;
   onOpenPositionSizer: () => void;
   onOpenCsvImport: () => void;
+  onOpenMarketfeedModal?: () => void;
   onExportCsv: () => void;
   totalStocks: number;
   calculatedCount: number;
@@ -16,8 +17,8 @@ interface HeaderProps {
   onFetchAll: () => void;
   onDateChange: (newDate: string) => void;
   onLock?: () => void;
-  activeDashboardTab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'pdh_pdl' | 'killswitch';
-  onChangeDashboardTab: (tab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'pdh_pdl' | 'killswitch') => void;
+  activeDashboardTab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'pdh_pdl' | 'killswitch' | 'ai_backtester' | 'fii_dii_prediction';
+  onChangeDashboardTab: (tab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'pdh_pdl' | 'killswitch' | 'ai_backtester' | 'fii_dii_prediction') => void;
   // Auto-Fetch Props
   isAutoFetchEnabled?: boolean;
   onToggleAutoFetch?: () => void;
@@ -25,6 +26,9 @@ interface HeaderProps {
   lastFetchTime?: string | null;
   autoFetchIntervalMinutes?: number;
   onChangeAutoFetchInterval?: (mins: number) => void;
+  autoBoostPost930?: boolean;
+  onToggleAutoBoostPost930?: () => void;
+  activeAutoFetchMode?: 'BURST_930' | 'POST_930_1M' | 'POST_930_2M' | 'STANDARD';
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -48,7 +52,10 @@ export const Header: React.FC<HeaderProps> = ({
   nextFetchSeconds = 300,
   lastFetchTime,
   autoFetchIntervalMinutes = 5,
-  onChangeAutoFetchInterval
+  onChangeAutoFetchInterval,
+  autoBoostPost930 = true,
+  onToggleAutoBoostPost930,
+  activeAutoFetchMode = 'STANDARD'
 }) => {
   const [mobileToolsOpen, setMobileToolsOpen] = React.useState(false);
 
@@ -163,14 +170,24 @@ export const Header: React.FC<HeaderProps> = ({
                   onClick={onToggleAutoFetch}
                   className={`flex items-center space-x-1.5 px-2.5 py-1 rounded-md text-xs font-extrabold transition-all ${
                     isAutoFetchEnabled
-                      ? 'bg-purple-700 text-white shadow-2xs'
+                      ? activeAutoFetchMode === 'BURST_930'
+                        ? 'bg-amber-600 text-white shadow-2xs'
+                        : 'bg-purple-700 text-white shadow-2xs'
                       : 'bg-slate-200 text-slate-600 hover:bg-slate-300'
                   }`}
                 >
                   {isAutoFetchEnabled ? (
                     <>
                       <Clock className="w-3.5 h-3.5 text-yellow-300 animate-pulse fill-current" />
-                      <span>Auto {autoFetchIntervalMinutes}m:</span>
+                      <span>
+                        {activeAutoFetchMode === 'BURST_930'
+                          ? '9:30 Burst 45s:'
+                          : activeAutoFetchMode === 'POST_930_1M'
+                          ? 'Post-9:30 1m:'
+                          : activeAutoFetchMode === 'POST_930_2M'
+                          ? 'Post-9:30 2m:'
+                          : `Auto ${autoFetchIntervalMinutes}m:`}
+                      </span>
                       <span className="font-mono text-yellow-200 font-black">{formatCountdown(nextFetchSeconds)}</span>
                     </>
                   ) : (
@@ -193,6 +210,21 @@ export const Header: React.FC<HeaderProps> = ({
                     <option value={10}>10m</option>
                     <option value={15}>15m</option>
                   </select>
+                )}
+
+                {isAutoFetchEnabled && onToggleAutoBoostPost930 && (
+                  <button
+                    type="button"
+                    onClick={onToggleAutoBoostPost930}
+                    title="Automatically fetch faster after 9:30 AM IST (45s burst 9:30-9:35, 1m-2m post-9:30)"
+                    className={`px-1.5 py-1 rounded text-[10px] font-black transition-colors cursor-pointer ${
+                      autoBoostPost930
+                        ? 'bg-amber-400 text-slate-950 hover:bg-amber-300'
+                        : 'bg-slate-200 text-slate-600 hover:bg-slate-300'
+                    }`}
+                  >
+                    ⚡9:30+
+                  </button>
                 )}
               </div>
             )}
@@ -401,6 +433,30 @@ export const Header: React.FC<HeaderProps> = ({
               }`}
             >
               <span>⚡ Killswitch</span>
+            </button>
+
+            <button
+              onClick={() => onChangeDashboardTab('ai_backtester')}
+              className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                activeDashboardTab === 'ai_backtester'
+                  ? 'bg-blue-700 text-white shadow-xs'
+                  : 'bg-blue-50 text-blue-900 border border-blue-200 hover:bg-blue-100'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>AI Backtester</span>
+            </button>
+
+            <button
+              onClick={() => onChangeDashboardTab('fii_dii_prediction')}
+              className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                activeDashboardTab === 'fii_dii_prediction'
+                  ? 'bg-emerald-700 text-white shadow-xs'
+                  : 'bg-emerald-50 text-emerald-900 border border-emerald-200 hover:bg-emerald-100'
+              }`}
+            >
+              <TrendingUp className="w-3.5 h-3.5" />
+              <span>FII DII prediction</span>
             </button>
           </div>
 

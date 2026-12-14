@@ -9,6 +9,9 @@ export const DHAN_SECURITY_MAP: Record<string, string> = {
   "SENSEX": "51",
   "BSESENSEX": "51",
   "SENSEX50": "51",
+  "FINNIFTY": "27",
+  "MIDCPNIFTY": "442",
+  "INDIAVIX": "21",
   "ABB": "13",
   "ABCAPITAL": "21614",
   "ADANIENSOL": "10217",
@@ -264,7 +267,10 @@ export function isIndexSymbol(symbol: string): boolean {
     clean === 'SENSEX50' ||
     clean === 'BSEINDEX' ||
     clean === 'FINNIFTY' ||
-    clean === 'MIDCPNIFTY'
+    clean === 'MIDCPNIFTY' ||
+    clean === 'INDIAVIX' ||
+    clean === 'NIFTYNXT50' ||
+    clean === 'NIFTYFPI'
   );
 }
 
@@ -280,6 +286,15 @@ export function getDhanSecurityId(symbol: string): string | undefined {
   }
   if (cleanSymbol === 'SENSEX' || cleanSymbol === 'BSESENSEX' || cleanSymbol === 'SENSEX50') {
     return '51';
+  }
+  if (cleanSymbol === 'FINNIFTY') {
+    return '27';
+  }
+  if (cleanSymbol === 'MIDCPNIFTY') {
+    return '442';
+  }
+  if (cleanSymbol === 'INDIAVIX') {
+    return '21';
   }
 
   // Direct match

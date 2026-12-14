@@ -25,6 +25,7 @@ export interface StockCalculated {
   first1mHigh?: number | null;
   first1mLow?: number | null;
   first1mClose?: number | null;
+  post930OneMinCandles?: OneMinCandlePoint[];
   volume?: number | null;
   volumeRatio?: number | null;
   volumeSpike?: boolean | null;
@@ -176,6 +177,15 @@ export interface StockCalculated {
   openLowRsiBreakBodyPct?: number;
   openLowRsiBreakUpperWickPct?: number;
   openLowRsiBreakRsi?: number;
+  priorRsiTail?: Array<{
+    timeStr: string;
+    open?: number;
+    high?: number;
+    low?: number;
+    close: number;
+    rsi: number;
+    rsiSma?: number | null;
+  }>;
 }
 
 export type TrendFilterType =
@@ -244,6 +254,17 @@ export interface GannCalcResult {
   fib382Time?: string | null;
 }
 
+export interface OneMinCandlePoint {
+  timeStr: string;
+  hours: number;
+  minutes: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
 export interface RsiIntradayPoint {
   timeStr: string; // e.g. "09:15 AM", "09:30 AM", "09:45 AM", etc.
   open?: number;
@@ -252,6 +273,7 @@ export interface RsiIntradayPoint {
   close: number;
   volume?: number;
   rsi: number;
+  rsiSma?: number | null;
   stochasticK?: number | null;
   bollingerUpper?: number | null;
   bollingerMiddle?: number | null;
@@ -778,4 +800,468 @@ export interface StockJourneyData {
   overallJourneySummary: string;
   journeyOutcome: 'IN_PROGRESS' | 'TARGET_HIT' | 'AVERAGED_REBOUND' | 'STOP_LOSS_PRESERVED';
 }
+
+// ============================================================================
+// AI Strategy Backtester (ChatGPT-Style Dhan HQ Query Module)
+// ============================================================================
+
+export type BacktestTimeframe = '15m' | 'daily';
+export type BacktestCandleScope = 'opening_15m' | 'any_candle' | 'session_close';
+export type BacktestDirection = 'BULLISH' | 'BEARISH' | 'BOTH';
+export type BacktestLogicOperator = 'AND' | 'OR';
+
+export type BacktestIndicatorType =
+  | 'RSI'
+  | 'STOCHASTIC'
+  | 'MACD'
+  | 'BOLLINGER'
+  | 'EMA'
+  | 'SMA'
+  | 'CANDLE_PATTERN';
+
+export type BacktestRuleCondition =
+  // Numeric / RSI
+  | 'gt'
+  | 'gte'
+  | 'lt'
+  | 'lte'
+  | 'between'
+  | 'crosses_above'
+  | 'crosses_below'
+  // Stochastic
+  | 'stoch_k_gt'
+  | 'stoch_k_lt'
+  | 'stoch_k_between'
+  | 'stoch_d_gt'
+  | 'stoch_d_lt'
+  | 'stoch_k_cross_above_d'
+  | 'stoch_k_cross_below_d'
+  | 'stoch_overbought'
+  | 'stoch_oversold'
+  // MACD
+  | 'macd_cross_above_signal'
+  | 'macd_cross_below_signal'
+  | 'macd_above_signal'
+  | 'macd_below_signal'
+  | 'macd_above_zero'
+  | 'macd_below_zero'
+  | 'macd_hist_positive'
+  | 'macd_hist_negative'
+  | 'macd_hist_rising'
+  // Bollinger Bands
+  | 'bb_close_above_upper'
+  | 'bb_close_below_lower'
+  | 'bb_high_above_upper'
+  | 'bb_low_below_lower'
+  | 'bb_close_above_middle'
+  | 'bb_close_below_middle'
+  | 'bb_cross_above_upper'
+  | 'bb_cross_below_lower'
+  | 'bb_cross_above_middle'
+  | 'bb_cross_below_middle'
+  // EMA & SMA
+  | 'price_above_ma'
+  | 'price_below_ma'
+  | 'price_cross_above_ma'
+  | 'price_cross_below_ma'
+  | 'ma_above_ma2'
+  | 'ma_below_ma2'
+  | 'ma_cross_above_ma2'
+  | 'ma_cross_below_ma2'
+  // Candle Patterns & Open=Low / Open=High
+  | 'open_equal_low'
+  | 'open_equal_high'
+  | 'high_equal_close'
+  | 'bullish_candle'
+  | 'bearish_candle'
+  | 'body_pct_gte'
+  | 'breakout_pct_gte'
+  | 'volume_spike';
+
+export interface BacktestRule {
+  id: string;
+  enabled: boolean;
+  indicator: BacktestIndicatorType;
+  condition: BacktestRuleCondition;
+  period?: number;
+  period2?: number;
+  signalPeriod?: number;
+  stdDev?: number;
+  value?: number;
+  valueMax?: number;
+  label?: string;
+}
+
+export interface BacktestStrategy {
+  days: number;
+  timeframe: BacktestTimeframe;
+  candleScope: BacktestCandleScope;
+  direction: BacktestDirection;
+  logic: BacktestLogicOperator;
+  rules: BacktestRule[];
+}
+
+export interface BacktestMatchMetrics {
+  rsi: number | null;
+  stochK: number | null;
+  stochD: number | null;
+  macd: number | null;
+  macdSignal: number | null;
+  macdHist: number | null;
+  bbUpper: number | null;
+  bbMiddle: number | null;
+  bbLower: number | null;
+  emas: Record<string, number>;
+  smas: Record<string, number>;
+  isOpenEqualLow: boolean;
+  isOpenEqualHigh: boolean;
+  bodyPct: number;
+}
+
+export interface BacktestDateMatch {
+  date: string;
+  time: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  changePct: number;
+  direction: 'BULLISH' | 'BEARISH';
+  metrics: BacktestMatchMetrics;
+  matchedRules: string[];
+}
+
+export interface BacktestStockResult {
+  symbol: string;
+  companyName: string;
+  securityId?: string;
+  matchCount: number;
+  bullishCount: number;
+  bearishCount: number;
+  latestMatchDate: string;
+  candlesAnalyzed: number;
+  matches: BacktestDateMatch[];
+}
+
+export interface BacktestSymbolError {
+  symbol: string;
+  error: string;
+}
+
+export interface BacktestChatMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'error';
+  content: string;
+  timestamp: string;
+  parsedSummary?: string;
+  appliedRuleCount?: number;
+}
+
+// ============================================================================
+// FII / DII Prediction & Historical Backtest Module
+// ============================================================================
+
+export type FiiDiiVerdict = 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+
+export interface FiiDiiIstGateStatus {
+  istDate: string;
+  istTimeDisplay: string;
+  istHours: number;
+  istMinutes: number;
+  isWeekend: boolean;
+  isAfter8PmIst: boolean;
+  canFetchLiveToday: boolean;
+  gateMessage: string;
+  unlockCountdownText: string | null;
+}
+
+export interface FiiDiiFormulaChecks {
+  fiiCashPositive: boolean;
+  diiCashPositive: boolean;
+  fiiIndexFuturesPositive: boolean;
+  combinedCashPositive: boolean;
+  fiiCashNegative: boolean;
+  diiCashNegative: boolean;
+  fiiIndexFuturesNegative: boolean;
+  combinedCashNegative: boolean;
+  bullishPassedCount: number;
+  bearishPassedCount: number;
+}
+
+export type FiiDiiCompositeTrend =
+  | 'STRONG BULLISH'
+  | 'BULLISH'
+  | 'NEUTRAL'
+  | 'BEARISH'
+  | 'STRONG BEARISH';
+
+export interface FiiDiiDailyPrediction {
+  date: string; // YYYY-MM-DD
+  displayDate: string;
+  fiiCash: number; // ₹ Cr Net
+  fiiCashBuy?: number | null;
+  fiiCashSell?: number | null;
+  diiCash: number; // ₹ Cr Net
+  diiCashBuy?: number | null;
+  diiCashSell?: number | null;
+  combinedCash: number; // fiiCash + diiCash
+  fiiIndexFutures: number; // ₹ Cr Net
+  fiiIndexFuturesBuy?: number | null;
+  fiiIndexFuturesSell?: number | null;
+  fiiStockFutures: number | null; // ₹ Cr Net
+  fiiStockFuturesBuy?: number | null;
+  fiiStockFuturesSell?: number | null;
+  fiiIndexOptions: number | null; // ₹ Cr Net
+  fiiIndexOptionsBuy?: number | null;
+  fiiIndexOptionsSell?: number | null;
+  fiiLongShortRatio?: number | null; // Future Index Long / Short
+  fiiLongRatioPct?: number | null; // % Long out of (Long + Short)
+  fiiIndexFutureLong?: number | null;
+  fiiIndexFutureShort?: number | null;
+  niftyClose: number | null;
+  niftyPrevClose: number | null;
+  niftyChange: number | null;
+  niftyChangePct: number | null;
+  indiaVix: number | null;
+  verdict: FiiDiiVerdict;
+  verdictLabel: string;
+  verdictReason: string;
+  formulaChecks: FiiDiiFormulaChecks;
+  compositeTrend?: FiiDiiCompositeTrend;
+  compositeScore?: number;
+  compositeMaxScore?: number;
+  compositeReason?: string;
+  requestedDate?: string;
+  resolvedFromNonTradingDay?: boolean;
+  nextDayOutcome?: {
+    nextTradingDate: string | null;
+    nextNiftyClose: number | null;
+    nextNiftyPoints: number | null;
+    nextNiftyReturnPct: number | null;
+    actualDirection: 'UP' | 'DOWN' | 'FLAT' | 'PENDING';
+    outcome: 'CORRECT' | 'WRONG' | 'NEUTRAL' | 'PENDING';
+  } | null;
+  sources: {
+    cashSource: string;
+    futuresSource: string;
+    niftySource: string;
+  };
+}
+
+export interface FiiDiiLatestResponse {
+  success: boolean;
+  gated?: boolean;
+  gateStatus: FiiDiiIstGateStatus;
+  latest?: FiiDiiDailyPrediction;
+  error?: string;
+}
+
+export interface FiiDiiBacktestRow {
+  date: string;
+  displayDate: string;
+  fiiCash: number;
+  diiCash: number;
+  combinedCash: number;
+  fiiIndexFutures: number;
+  fiiStockFutures: number | null;
+  fiiIndexOptions: number | null;
+  fiiLongShortRatio?: number | null;
+  fiiLongRatioPct?: number | null;
+  fiiIndexFutureLong?: number | null;
+  fiiIndexFutureShort?: number | null;
+  niftyClose: number | null;
+  verdict: FiiDiiVerdict;
+  verdictReason: string;
+  formulaChecks: FiiDiiFormulaChecks;
+  compositeTrend?: FiiDiiCompositeTrend;
+  compositeScore?: number;
+  compositeMaxScore?: number;
+  compositeReason?: string;
+  rolling3dFiiCash?: number | null;
+  deltaLongShortRatio?: number | null;
+  nextTradingDate: string | null;
+  nextNiftyOpen: number | null;
+  nextNiftyClose: number | null;
+  nextNiftyPoints: number | null;
+  nextNiftyReturnPct: number | null;
+  actualDirection: 'UP' | 'DOWN' | 'FLAT' | 'PENDING';
+  outcome: 'CORRECT' | 'WRONG' | 'NEUTRAL' | 'PENDING';
+}
+
+export interface FiiDiiCollectiveSignal {
+  label: string;
+  value: string;
+  impact: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+  points: number;
+  detail: string;
+}
+
+export interface FiiDiiCollectiveMetrics {
+  totalFiiCash: number;
+  avgFiiCashPerDay: number;
+  fiiCashPositiveDays: number;
+  fiiCashNegativeDays: number;
+  rolling3dFiiCashEnd: number | null;
+  totalDiiCash: number;
+  totalCombinedCash: number;
+  totalFiiIndexFutures: number;
+  totalFiiStockFutures: number | null;
+  totalFiiIndexOptions: number | null;
+  startLongShortRatio: number | null;
+  endLongShortRatio: number | null;
+  deltaLongShortRatio: number | null;
+  startLongRatioPct: number | null;
+  endLongRatioPct: number | null;
+  endFiiLongContracts: number | null;
+  endFiiShortContracts: number | null;
+  startNiftyClose: number | null;
+  endNiftyClose: number | null;
+  periodNiftyPoints: number | null;
+  periodNiftyReturnPct: number | null;
+  compositeWinRatePct: number | null;
+  compositeDirectionalWins: number;
+  compositeDirectionalSignals: number;
+}
+
+export interface FiiDiiCollectiveAnalysisResponse {
+  success: boolean;
+  mode: 'date' | 'week' | 'range';
+  requestedFromDate: string;
+  requestedToDate: string;
+  effectiveFromDate: string;
+  effectiveToDate: string;
+  sessionCount: number;
+  collectiveVerdict?: FiiDiiCompositeTrend;
+  collectiveScore?: number;
+  collectiveMaxScore?: number;
+  collectiveSummary?: string;
+  metrics?: FiiDiiCollectiveMetrics;
+  signals?: FiiDiiCollectiveSignal[];
+  rows?: FiiDiiBacktestRow[];
+  gateStatus: FiiDiiIstGateStatus;
+  error?: string;
+}
+
+export interface FiiDiiBacktestSummary {
+  lookbackDays: number;
+  totalSessions: number;
+  evaluatedSessions: number;
+  bullishSignals: number;
+  bullishWins: number;
+  bullishWinRatePct: number | null;
+  bearishSignals: number;
+  bearishWins: number;
+  bearishWinRatePct: number | null;
+  neutralDays: number;
+  totalDirectionalSignals: number;
+  totalDirectionalWins: number;
+  overallWinRatePct: number | null;
+  avgReturnOnBullishPct: number | null;
+  avgReturnOnBearishPct: number | null;
+  fromDate: string;
+  toDate: string;
+  niftySource: string;
+}
+
+export interface FiiDiiBacktestResponse {
+  success: boolean;
+  summary: FiiDiiBacktestSummary;
+  rows: FiiDiiBacktestRow[];
+  gateStatus: FiiDiiIstGateStatus;
+  error?: string;
+}
+
+export type FiiDiiChatField =
+  | 'fiiCash'
+  | 'diiCash'
+  | 'combinedCash'
+  | 'fiiIndexFutures'
+  | 'fiiStockFutures'
+  | 'fiiIndexOptions'
+  | 'fiiLongRatioPct'
+  | 'fiiLongShortRatio'
+  | 'verdict'
+  | 'nextNiftyReturnPct';
+
+export type FiiDiiChatOperator = 'gt' | 'gte' | 'lt' | 'lte' | 'positive' | 'negative' | 'between' | 'eq';
+
+export interface FiiDiiChatCondition {
+  field: FiiDiiChatField;
+  operator: FiiDiiChatOperator;
+  value?: number;
+  valueMax?: number;
+  textValue?: FiiDiiVerdict;
+  label?: string;
+}
+
+export interface FiiDiiChatQueryPlan {
+  lookbackDays: number;
+  logic: 'AND' | 'OR';
+  conditions: FiiDiiChatCondition[];
+  sortBy:
+    | 'date_desc'
+    | 'date_asc'
+    | 'fiiCash_desc'
+    | 'fiiCash_asc'
+    | 'diiCash_desc'
+    | 'diiCash_asc'
+    | 'fiiIndexFutures_desc'
+    | 'fiiIndexFutures_asc'
+    | 'fiiStockFutures_desc'
+    | 'fiiStockFutures_asc'
+    | 'fiiIndexOptions_desc'
+    | 'fiiIndexOptions_asc'
+    | 'fiiLongRatioPct_desc'
+    | 'fiiLongRatioPct_asc'
+    | 'combinedCash_desc'
+    | 'combinedCash_asc';
+  limit?: number | null;
+  explanation: string;
+}
+
+export interface FiiDiiChatResponse {
+  success: boolean;
+  plan?: FiiDiiChatQueryPlan;
+  answerSummary?: string;
+  scannedSessions?: number;
+  matchedCount?: number;
+  matchingWinRatePct?: number | null;
+  avgNextDayReturnPct?: number | null;
+  fromDate?: string;
+  toDate?: string;
+  rows?: FiiDiiBacktestRow[];
+  error?: string;
+}
+
+export interface FiiDiiChatMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'error';
+  content: string;
+  timestamp: string;
+  result?: FiiDiiChatResponse;
+}
+
+export type DashboardTab =
+  | 'gann'
+  | 'gann_dashboard'
+  | 'rsi_pullback'
+  | 'btst'
+  | 'parabolic_rally'
+  | 'sector_strength'
+  | 'open_high_low'
+  | 'hundred_bearish'
+  | 'timing_quality'
+  | 'orb_breakout'
+  | 'nifty_parabolic'
+  | 'ema_dynamic_engine'
+  | 'followed_stocks'
+  | 'cpr_scanner'
+  | 'super_trend_color_change'
+  | 'pdh_pdl'
+  | 'killswitch'
+  | 'ai_backtester'
+  | 'fii_dii_prediction';
+
+
 
