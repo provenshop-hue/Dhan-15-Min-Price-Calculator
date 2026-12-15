@@ -129,8 +129,16 @@ export interface StockCalculated {
     failedFilters: string[];
     reversalRiskStatus: string;
   };
-  hasMiddleBbBreak?: boolean;
-  middleBbBreakTime?: string;
+  hasSuperOrbLowBreak?: boolean;
+  superOrbLowBreakTime?: string;
+  superOrbLowRsi?: number;
+  superOrbLowS1Level?: number;
+  superOrbLowS1Status?: string;
+  superOrbLowBbLower?: number;
+  superOrbLowOpeningOpen?: number;
+  superOrbLowOpeningHigh?: number;
+  superOrbLowOpeningLow?: number;
+  superOrbLowOpeningClose?: number;
   extremeOrbRocketStatus?: 'EXTREME BULLISH' | 'EXTREME BEARISH' | 'NO TRADE';
   extremeOrbRocketDetails?: {
     bodyPct: number;
