@@ -263,6 +263,8 @@ function evaluateCompositeTrend(params: {
   fiiStockFutures: number | null;
   fiiLongShortRatio: number | null;
   rolling3dFiiCash?: number | null;
+  rolling5dFiiCash?: number | null;
+  niftyAboveEma20?: boolean | null;
   deltaLongShortRatio?: number | null;
 }): {
   compositeTrend: FiiDiiCompositeTrend;
@@ -291,27 +293,61 @@ function evaluateCompositeTrend(params: {
     parts.push('FII Cash (0)');
   }
 
-  // 2. 3-Day Rolling FII Cash Momentum (±2 max when available)
+  // 2. 3-Day Rolling FII Cash Momentum (±1 when 5D present, ±2 otherwise)
   if (params.rolling3dFiiCash !== null && params.rolling3dFiiCash !== undefined) {
-    maxScore += 2;
-    if (params.rolling3dFiiCash > 1000) {
-      score += 2;
-      parts.push('3D FII Sum >₹1kCr (+2)');
-    } else if (params.rolling3dFiiCash > 0) {
-      score += 1;
-      parts.push('3D FII Sum >0 (+1)');
-    } else if (params.rolling3dFiiCash < -1000) {
-      score -= 2;
-      parts.push('3D FII Sum <-₹1kCr (-2)');
-    } else if (params.rolling3dFiiCash < 0) {
-      score -= 1;
-      parts.push('3D FII Sum <0 (-1)');
+    const has5d = params.rolling5dFiiCash !== null && params.rolling5dFiiCash !== undefined;
+    if (has5d) {
+      maxScore += 1;
+      if (params.rolling3dFiiCash > 0) {
+        score += 1;
+        parts.push('3D FII >0 (+1)');
+      } else if (params.rolling3dFiiCash < 0) {
+        score -= 1;
+        parts.push('3D FII <0 (-1)');
+      } else {
+        parts.push('3D FII (0)');
+      }
     } else {
-      parts.push('3D FII Sum (0)');
+      maxScore += 2;
+      if (params.rolling3dFiiCash > 1000) {
+        score += 2;
+        parts.push('3D FII Sum >₹1kCr (+2)');
+      } else if (params.rolling3dFiiCash > 0) {
+        score += 1;
+        parts.push('3D FII Sum >0 (+1)');
+      } else if (params.rolling3dFiiCash < -1000) {
+        score -= 2;
+        parts.push('3D FII Sum <-₹1kCr (-2)');
+      } else if (params.rolling3dFiiCash < 0) {
+        score -= 1;
+        parts.push('3D FII Sum <0 (-1)');
+      } else {
+        parts.push('3D FII Sum (0)');
+      }
     }
   }
 
-  // 3. FII Index Futures (±1)
+  // 3. 5-Day Rolling FII Cash Momentum (±2 max when available)
+  if (params.rolling5dFiiCash !== null && params.rolling5dFiiCash !== undefined) {
+    maxScore += 2;
+    if (params.rolling5dFiiCash > 1500) {
+      score += 2;
+      parts.push('5D FII >₹1.5kCr (+2)');
+    } else if (params.rolling5dFiiCash > 0) {
+      score += 1;
+      parts.push('5D FII >0 (+1)');
+    } else if (params.rolling5dFiiCash < -1500) {
+      score -= 2;
+      parts.push('5D FII <-₹1.5kCr (-2)');
+    } else if (params.rolling5dFiiCash < 0) {
+      score -= 1;
+      parts.push('5D FII <0 (-1)');
+    } else {
+      parts.push('5D FII (0)');
+    }
+  }
+
+  // 4. FII Index Futures (±1)
   if (params.fiiIndexFutures > 0) {
     score += 1;
     parts.push('FII Idx Fut (+1)');
@@ -322,7 +358,7 @@ function evaluateCompositeTrend(params: {
     parts.push('FII Idx Fut (0)');
   }
 
-  // 4. Combined Cash aligned with FII flow (±1; avoids DII counter-trend trap)
+  // 5. Combined Cash aligned with FII flow (±1; avoids DII counter-trend trap)
   if (params.fiiCash > 0 && params.combinedCash > 0) {
     score += 1;
     parts.push('Aligned Cash (+1)');
@@ -333,7 +369,19 @@ function evaluateCompositeTrend(params: {
     parts.push('DII Divergent (0)');
   }
 
-  // 5. FII Long÷Short Regime & Day-over-Day Shift (±1)
+  // 6. NIFTY 20-Day EMA Trend Alignment (±1 when available)
+  if (params.niftyAboveEma20 !== null && params.niftyAboveEma20 !== undefined) {
+    maxScore += 1;
+    if (params.niftyAboveEma20) {
+      score += 1;
+      parts.push('NIFTY > 20-EMA (+1)');
+    } else {
+      score -= 1;
+      parts.push('NIFTY < 20-EMA (-1)');
+    }
+  }
+
+  // 7. FII Long÷Short Regime & Day-over-Day Shift (±1)
   if (params.fiiLongShortRatio !== null && params.fiiLongShortRatio !== undefined) {
     maxScore += 1;
     const dLs = params.deltaLongShortRatio ?? null;
@@ -348,11 +396,13 @@ function evaluateCompositeTrend(params: {
     }
   }
 
+  const strongThreshold = maxScore >= 8 ? 5 : 4;
+  const directionalThreshold = maxScore >= 8 ? 3 : 2;
   let compositeTrend: FiiDiiCompositeTrend = 'NEUTRAL';
-  if (score >= 4) compositeTrend = 'STRONG BULLISH';
-  else if (score >= 2) compositeTrend = 'BULLISH';
-  else if (score <= -4) compositeTrend = 'STRONG BEARISH';
-  else if (score <= -2) compositeTrend = 'BEARISH';
+  if (score >= strongThreshold) compositeTrend = 'STRONG BULLISH';
+  else if (score >= directionalThreshold) compositeTrend = 'BULLISH';
+  else if (score <= -strongThreshold) compositeTrend = 'STRONG BEARISH';
+  else if (score <= -directionalThreshold) compositeTrend = 'BEARISH';
 
   return {
     compositeTrend,
@@ -383,6 +433,11 @@ interface MergedInstitutionalRow {
   fiiLongRatioPct?: number | null;
   fiiIndexFutureLong?: number | null;
   fiiIndexFutureShort?: number | null;
+  fiiNetCallOi?: number | null;
+  fiiNetPutOi?: number | null;
+  fiiNetOptionsBias?: number | null;
+  clientNetIndexFutures?: number | null;
+  fiiVsClientFuturesSpread?: number | null;
   mcNiftyClose?: number | null;
   mcNiftyPrevClose?: number | null;
   cashSource: string;
@@ -394,6 +449,11 @@ interface FiiParticipantOiMetrics {
   fiiLongRatioPct: number | null;
   fiiIndexFutureLong: number | null;
   fiiIndexFutureShort: number | null;
+  fiiNetCallOi: number | null;
+  fiiNetPutOi: number | null;
+  fiiNetOptionsBias: number | null;
+  clientNetIndexFutures: number | null;
+  fiiVsClientFuturesSpread: number | null;
 }
 
 const participantOiCache = new Map<string, FiiParticipantOiMetrics | null>();
@@ -405,6 +465,10 @@ function parseParticipantOiCsv(csvText: string): FiiParticipantOiMetrics | null 
   let headerIdx = -1;
   let futLongIdx = 1;
   let futShortIdx = 2;
+  let optCallLongIdx = 5;
+  let optPutLongIdx = 6;
+  let optCallShortIdx = 7;
+  let optPutShortIdx = 8;
 
   for (let i = 0; i < Math.min(lines.length, 5); i++) {
     const cols = lines[i].split(',').map((c) => c.replace(/^"|"$/g, '').trim().toLowerCase());
@@ -412,30 +476,235 @@ function parseParticipantOiCsv(csvText: string): FiiParticipantOiMetrics | null 
       headerIdx = i;
       const lIdx = cols.findIndex((c) => c.includes('future index long'));
       const sIdx = cols.findIndex((c) => c.includes('future index short'));
+      const clIdx = cols.findIndex((c) => c.includes('option index call long'));
+      const plIdx = cols.findIndex((c) => c.includes('option index put long'));
+      const csIdx = cols.findIndex((c) => c.includes('option index call short'));
+      const psIdx = cols.findIndex((c) => c.includes('option index put short'));
       if (lIdx >= 0) futLongIdx = lIdx;
       if (sIdx >= 0) futShortIdx = sIdx;
+      if (clIdx >= 0) optCallLongIdx = clIdx;
+      if (plIdx >= 0) optPutLongIdx = plIdx;
+      if (csIdx >= 0) optCallShortIdx = csIdx;
+      if (psIdx >= 0) optPutShortIdx = psIdx;
       break;
     }
   }
 
   if (headerIdx === -1) return null;
 
+  let fiiCols: string[] | null = null;
+  let clientCols: string[] | null = null;
+
   for (let i = headerIdx + 1; i < lines.length; i++) {
     const cols = lines[i].split(',').map((c) => c.replace(/^"|"$/g, '').trim());
-    if ((cols[0] || '').toUpperCase() === 'FII') {
-      const futLong = Number(String(cols[futLongIdx] || '').replace(/,/g, ''));
-      const futShort = Number(String(cols[futShortIdx] || '').replace(/,/g, ''));
-      if (!Number.isFinite(futLong) || !Number.isFinite(futShort)) return null;
-      const total = futLong + futShort;
-      return {
-        fiiIndexFutureLong: Math.round(futLong),
-        fiiIndexFutureShort: Math.round(futShort),
-        fiiLongRatioPct: total > 0 ? round2((futLong / total) * 100) : null,
-        fiiLongShortRatio: futShort > 0 ? round2(futLong / futShort) : null,
-      };
+    const participant = (cols[0] || '').toUpperCase();
+    if (participant === 'FII') fiiCols = cols;
+    else if (participant === 'CLIENT') clientCols = cols;
+  }
+
+  if (!fiiCols) return null;
+
+  const numCol = (cols: string[], idx: number): number | null => {
+    if (idx < 0 || idx >= cols.length) return null;
+    const n = Number(String(cols[idx] || '').replace(/,/g, ''));
+    return Number.isFinite(n) ? n : null;
+  };
+
+  const futLong = numCol(fiiCols, futLongIdx);
+  const futShort = numCol(fiiCols, futShortIdx);
+  if (futLong === null || futShort === null) return null;
+
+  const callLong = numCol(fiiCols, optCallLongIdx);
+  const putLong = numCol(fiiCols, optPutLongIdx);
+  const callShort = numCol(fiiCols, optCallShortIdx);
+  const putShort = numCol(fiiCols, optPutShortIdx);
+
+  const fiiNetCallOi = callLong !== null && callShort !== null ? Math.round(callLong - callShort) : null;
+  const fiiNetPutOi = putLong !== null && putShort !== null ? Math.round(putLong - putShort) : null;
+  const fiiNetOptionsBias =
+    fiiNetCallOi !== null && fiiNetPutOi !== null ? Math.round(fiiNetCallOi - fiiNetPutOi) : null;
+
+  let clientNetIndexFutures: number | null = null;
+  let fiiVsClientFuturesSpread: number | null = null;
+  if (clientCols) {
+    const cLong = numCol(clientCols, futLongIdx);
+    const cShort = numCol(clientCols, futShortIdx);
+    if (cLong !== null && cShort !== null) {
+      clientNetIndexFutures = Math.round(cLong - cShort);
+      fiiVsClientFuturesSpread = Math.round((futLong - futShort) - clientNetIndexFutures);
     }
   }
-  return null;
+
+  const total = futLong + futShort;
+  return {
+    fiiIndexFutureLong: Math.round(futLong),
+    fiiIndexFutureShort: Math.round(futShort),
+    fiiLongRatioPct: total > 0 ? round2((futLong / total) * 100) : null,
+    fiiLongShortRatio: futShort > 0 ? round2(futLong / futShort) : null,
+    fiiNetCallOi,
+    fiiNetPutOi,
+    fiiNetOptionsBias,
+    clientNetIndexFutures,
+    fiiVsClientFuturesSpread,
+  };
+}
+
+interface MarketConfluencePoint {
+  close: number;
+  changePct: number | null;
+}
+
+interface MarketConfluenceSeries {
+  nseiMap: Map<string, number>;
+  vixMap: Map<string, MarketConfluencePoint>;
+  spxMap: Map<string, MarketConfluencePoint>;
+  spxDates: string[];
+  fetchedAtMs: number;
+}
+
+const MARKET_CONFLUENCE_CACHE_TTL_MS = 10 * 60 * 1000;
+let marketConfluenceCache: MarketConfluenceSeries | null = null;
+
+async function fetchYahooDailySeries(
+  symbol: string,
+  timeZone: 'Asia/Kolkata' | 'America/New_York'
+): Promise<Map<string, MarketConfluencePoint>> {
+  const out = new Map<string, MarketConfluencePoint>();
+  try {
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=1y&interval=1d`;
+    const res = await fetch(url, {
+      headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json' },
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!res.ok) return out;
+    const json = (await res.json()) as any;
+    const result = json?.chart?.result?.[0];
+    const timestamps: number[] = Array.isArray(result?.timestamp) ? result.timestamp : [];
+    const closes: Array<number | null> = result?.indicators?.quote?.[0]?.close || [];
+    const formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+
+    const dailyMap = new Map<string, number>();
+    for (let i = 0; i < timestamps.length; i++) {
+      const c = closes[i];
+      if (typeof c !== 'number' || !Number.isFinite(c) || c <= 0) continue;
+      const iso = formatter.format(new Date(timestamps[i] * 1000));
+      dailyMap.set(iso, round2(c));
+    }
+
+    const sortedDates = Array.from(dailyMap.keys()).sort((a, b) => a.localeCompare(b));
+    let prevClose: number | null = null;
+    for (const d of sortedDates) {
+      const c = dailyMap.get(d)!;
+      const changePct = prevClose !== null && prevClose > 0 ? round2(((c - prevClose) / prevClose) * 100) : null;
+      out.set(d, { close: c, changePct });
+      prevClose = c;
+    }
+  } catch {
+    // Graceful fallback if Yahoo endpoint is unavailable
+  }
+  return out;
+}
+
+async function fetchMarketConfluenceSeries(): Promise<MarketConfluenceSeries> {
+  if (
+    marketConfluenceCache &&
+    Date.now() - marketConfluenceCache.fetchedAtMs < MARKET_CONFLUENCE_CACHE_TTL_MS
+  ) {
+    return marketConfluenceCache;
+  }
+
+  const [nseiSeries, vixMap, spxMap] = await Promise.all([
+    fetchYahooDailySeries('^NSEI', 'Asia/Kolkata'),
+    fetchYahooDailySeries('^INDIAVIX', 'Asia/Kolkata'),
+    fetchYahooDailySeries('^GSPC', 'America/New_York'),
+  ]);
+
+  const nseiMap = new Map<string, number>();
+  for (const [d, pt] of nseiSeries.entries()) {
+    nseiMap.set(d, pt.close);
+  }
+  const spxDates = Array.from(spxMap.keys()).sort((a, b) => a.localeCompare(b));
+
+  const series: MarketConfluenceSeries = {
+    nseiMap,
+    vixMap,
+    spxMap,
+    spxDates,
+    fetchedAtMs: Date.now(),
+  };
+
+  if (nseiMap.size > 0 || vixMap.size > 0 || spxMap.size > 0) {
+    marketConfluenceCache = series;
+  }
+  return series;
+}
+
+function getSpxCueForIndianDate(
+  series: MarketConfluenceSeries,
+  indianIsoDate: string
+): MarketConfluencePoint | null {
+  let matchDate: string | null = null;
+  for (let i = series.spxDates.length - 1; i >= 0; i--) {
+    if (series.spxDates[i] < indianIsoDate) {
+      matchDate = series.spxDates[i];
+      break;
+    }
+  }
+  return matchDate ? series.spxMap.get(matchDate) ?? null : null;
+}
+
+function computeNiftyEma20Map(
+  nseiMap: Map<string, number>,
+  overrideCloses?: Array<{ date: string; close: number }>
+): Map<string, { close: number; ema20: number; aboveEma20: boolean }> {
+  const combined = new Map<string, number>(nseiMap);
+  if (overrideCloses) {
+    for (const item of overrideCloses) {
+      if (item.date && item.close > 0) {
+        combined.set(item.date, item.close);
+      }
+    }
+  }
+
+  const sortedDates = Array.from(combined.keys()).sort((a, b) => a.localeCompare(b));
+  const out = new Map<string, { close: number; ema20: number; aboveEma20: boolean }>();
+  if (sortedDates.length === 0) return out;
+
+  const period = 20;
+  const k = 2 / (period + 1);
+  let ema: number | null = null;
+
+  for (let i = 0; i < sortedDates.length; i++) {
+    const d = sortedDates[i];
+    const close = combined.get(d)!;
+    if (i + 1 < period) {
+      continue;
+    } else if (i + 1 === period) {
+      let sum = 0;
+      for (let j = 0; j < period; j++) {
+        sum += combined.get(sortedDates[j])!;
+      }
+      ema = sum / period;
+    } else if (ema !== null) {
+      ema = close * k + ema * (1 - k);
+    }
+
+    if (ema !== null) {
+      const emaRounded = round2(ema);
+      out.set(d, {
+        close,
+        ema20: emaRounded,
+        aboveEma20: close >= emaRounded,
+      });
+    }
+  }
+
+  return out;
 }
 
 async function fetchNseParticipantOiForDate(isoDate: string): Promise<FiiParticipantOiMetrics | null> {
@@ -498,6 +767,11 @@ async function enrichRowsWithParticipantOi(rows: MergedInstitutionalRow[]): Prom
           row.fiiLongRatioPct = oi.fiiLongRatioPct;
           row.fiiIndexFutureLong = oi.fiiIndexFutureLong;
           row.fiiIndexFutureShort = oi.fiiIndexFutureShort;
+          row.fiiNetCallOi = oi.fiiNetCallOi;
+          row.fiiNetPutOi = oi.fiiNetPutOi;
+          row.fiiNetOptionsBias = oi.fiiNetOptionsBias;
+          row.clientNetIndexFutures = oi.clientNetIndexFutures;
+          row.fiiVsClientFuturesSpread = oi.fiiVsClientFuturesSpread;
         }
       })
     );
@@ -960,9 +1234,9 @@ export async function fetchLatestFiiDiiPredictionWithDhan(params: {
   }
 
   const toDate = gateStatus.istDate;
-  const fromDate = addDaysIso(toDate, -14);
+  const fromDate = addDaysIso(toDate, -20);
 
-  const [dhanNiftyHist, dhanLive, institutionalRows] = await Promise.all([
+  const [dhanNiftyHist, dhanLive, institutionalRows, confluenceSeries] = await Promise.all([
     fetchDhanIndexHistory({
       securityId: '13',
       fromDate,
@@ -972,6 +1246,7 @@ export async function fetchLatestFiiDiiPredictionWithDhan(params: {
     }),
     fetchDhanLiveNiftyAndVix(params.clientId, params.accessToken),
     fetchInstitutionalSeries(fromDate, toDate),
+    fetchMarketConfluenceSeries(),
   ]);
 
   if (dhanNiftyHist.status === 401 || dhanLive.authError) {
@@ -992,15 +1267,26 @@ export async function fetchLatestFiiDiiPredictionWithDhan(params: {
     };
   }
 
-  const latestInst = institutionalRows[institutionalRows.length - 1];
-  const latestParticipantOi = await fetchNseParticipantOiForDate(latestInst.date);
+  const latestIdx = institutionalRows.length - 1;
+  const latestInst = institutionalRows[latestIdx];
+  const prevInst = latestIdx >= 1 ? institutionalRows[latestIdx - 1] : null;
+  const [latestParticipantOi, prevParticipantOi] = await Promise.all([
+    fetchNseParticipantOiForDate(latestInst.date),
+    prevInst ? fetchNseParticipantOiForDate(prevInst.date) : Promise.resolve(null),
+  ]);
+
   const dhanBars = dhanNiftyHist.bars;
   const dhanMap = new Map(dhanBars.map((b) => [b.date, b]));
   const matchingDhanBar = dhanMap.get(latestInst.date);
   const matchingIdx = dhanBars.findIndex((b) => b.date === latestInst.date);
   const prevDhanBar = matchingIdx > 0 ? dhanBars[matchingIdx - 1] : dhanBars.length >= 2 ? dhanBars[dhanBars.length - 2] : null;
 
-  let niftyClose = matchingDhanBar?.close ?? dhanLive.niftyClose ?? latestInst.mcNiftyClose ?? null;
+  let niftyClose =
+    matchingDhanBar?.close ??
+    dhanLive.niftyClose ??
+    latestInst.mcNiftyClose ??
+    confluenceSeries.nseiMap.get(latestInst.date) ??
+    null;
   let niftyPrevClose = prevDhanBar?.close ?? dhanLive.niftyPrevClose ?? latestInst.mcNiftyPrevClose ?? null;
 
   const niftySource = matchingDhanBar
@@ -1015,6 +1301,46 @@ export async function fetchLatestFiiDiiPredictionWithDhan(params: {
     niftyChange = round2(niftyClose - niftyPrevClose);
     niftyChangePct = round2(((niftyClose - niftyPrevClose) / niftyPrevClose) * 100);
   }
+
+  const overrideCloses = dhanBars.map((b) => ({ date: b.date, close: b.close }));
+  if (niftyClose !== null) {
+    overrideCloses.push({ date: latestInst.date, close: niftyClose });
+  }
+  const ema20Map = computeNiftyEma20Map(confluenceSeries.nseiMap, overrideCloses);
+  const emaInfo = ema20Map.get(latestInst.date) ?? null;
+  const niftyEma20 = emaInfo?.ema20 ?? null;
+  const niftyAboveEma20 =
+    niftyClose !== null && niftyEma20 !== null ? niftyClose >= niftyEma20 : emaInfo?.aboveEma20 ?? null;
+
+  const vixPoint = confluenceSeries.vixMap.get(latestInst.date) ?? null;
+  const indiaVix = dhanLive.indiaVix ?? vixPoint?.close ?? null;
+  const indiaVixChangePct = vixPoint?.changePct ?? null;
+  const spxPoint = getSpxCueForIndianDate(confluenceSeries, latestInst.date);
+
+  const rolling3dFiiCash =
+    latestIdx >= 2
+      ? round2(
+          institutionalRows[latestIdx].fiiCash +
+            institutionalRows[latestIdx - 1].fiiCash +
+            institutionalRows[latestIdx - 2].fiiCash
+        )
+      : null;
+  const rolling5dFiiCash =
+    latestIdx >= 4
+      ? round2(
+          institutionalRows
+            .slice(latestIdx - 4, latestIdx + 1)
+            .reduce((sum, item) => sum + item.fiiCash, 0)
+        )
+      : null;
+
+  const deltaLongShortRatio =
+    latestParticipantOi?.fiiLongShortRatio !== null &&
+    latestParticipantOi?.fiiLongShortRatio !== undefined &&
+    prevParticipantOi?.fiiLongShortRatio !== null &&
+    prevParticipantOi?.fiiLongShortRatio !== undefined
+      ? round2(latestParticipantOi.fiiLongShortRatio - prevParticipantOi.fiiLongShortRatio)
+      : null;
 
   const evalRes = evaluateFiiDiiFormula(
     latestInst.fiiCash,
@@ -1049,11 +1375,23 @@ export async function fetchLatestFiiDiiPredictionWithDhan(params: {
       fiiLongRatioPct: latestParticipantOi?.fiiLongRatioPct ?? null,
       fiiIndexFutureLong: latestParticipantOi?.fiiIndexFutureLong ?? null,
       fiiIndexFutureShort: latestParticipantOi?.fiiIndexFutureShort ?? null,
+      fiiNetCallOi: latestParticipantOi?.fiiNetCallOi ?? null,
+      fiiNetPutOi: latestParticipantOi?.fiiNetPutOi ?? null,
+      fiiNetOptionsBias: latestParticipantOi?.fiiNetOptionsBias ?? null,
+      clientNetIndexFutures: latestParticipantOi?.clientNetIndexFutures ?? null,
+      fiiVsClientFuturesSpread: latestParticipantOi?.fiiVsClientFuturesSpread ?? null,
       niftyClose,
       niftyPrevClose,
       niftyChange,
       niftyChangePct,
-      indiaVix: dhanLive.indiaVix,
+      niftyEma20,
+      niftyAboveEma20,
+      indiaVix,
+      indiaVixChangePct,
+      sp500Close: spxPoint?.close ?? null,
+      sp500ChangePct: spxPoint?.changePct ?? null,
+      rolling3dFiiCash,
+      rolling5dFiiCash,
       verdict: evalRes.verdict,
       verdictLabel: evalRes.verdictLabel,
       verdictReason: evalRes.verdictReason,
@@ -1065,6 +1403,10 @@ export async function fetchLatestFiiDiiPredictionWithDhan(params: {
         fiiIndexFutures: latestInst.fiiIndexFutures,
         fiiStockFutures: latestInst.fiiStockFutures ?? null,
         fiiLongShortRatio: latestParticipantOi?.fiiLongShortRatio ?? null,
+        rolling3dFiiCash,
+        rolling5dFiiCash,
+        niftyAboveEma20,
+        deltaLongShortRatio,
       }),
       sources: {
         cashSource: latestInst.cashSource,
@@ -1092,13 +1434,14 @@ export async function runFiiDiiHistoricalBacktest(params: {
   const safeDays = Math.max(1, Math.min(365, parsedDays));
   const toDate = gateStatus.istDate;
   const fromDate = addDaysIso(toDate, -safeDays);
-  // Fetch slightly earlier start for NIFTY to ensure previous/next bars align seamlessly
-  const dhanFrom = addDaysIso(fromDate, -10);
+  // Fetch slightly earlier institutional & NIFTY history so 5-day rolling sums & L/S deltas warm up cleanly
+  const instFetchFrom = addDaysIso(fromDate, -14);
+  const dhanFrom = addDaysIso(fromDate, -14);
 
   const hasDhanCreds = Boolean(params.clientId && params.accessToken);
 
-  const [institutionalRows, dhanNiftyRes] = await Promise.all([
-    fetchInstitutionalSeries(fromDate, toDate),
+  const [allInstitutionalRows, dhanNiftyRes, confluenceSeries] = await Promise.all([
+    fetchInstitutionalSeries(instFetchFrom, toDate),
     hasDhanCreds
       ? fetchDhanIndexHistory({
           securityId: '13',
@@ -1108,7 +1451,11 @@ export async function runFiiDiiHistoricalBacktest(params: {
           accessToken: String(params.accessToken),
         })
       : Promise.resolve({ ok: false, status: 401, bars: [] as DhanDailyBar[], error: 'No Dhan credentials' }),
+    fetchMarketConfluenceSeries(),
   ]);
+
+  const inWindowRows = allInstitutionalRows.filter((r) => r.date >= fromDate);
+  const institutionalRows = inWindowRows.length > 0 ? inWindowRows : allInstitutionalRows;
 
   if (institutionalRows.length === 0) {
     return {
@@ -1119,7 +1466,13 @@ export async function runFiiDiiHistoricalBacktest(params: {
     };
   }
 
-  await enrichRowsWithParticipantOi(institutionalRows);
+  // Enrich window rows (+ 1 prior row if available so first window row has L/S delta)
+  const firstWindowIdx = allInstitutionalRows.findIndex((r) => r.date === institutionalRows[0].date);
+  const enrichTargetRows =
+    firstWindowIdx > 0
+      ? [allInstitutionalRows[firstWindowIdx - 1], ...institutionalRows]
+      : institutionalRows;
+  await enrichRowsWithParticipantOi(enrichTargetRows);
 
   const dhanBars = dhanNiftyRes.ok ? dhanNiftyRes.bars : [];
   const dhanMap = new Map<string, DhanDailyBar>();
@@ -1127,14 +1480,17 @@ export async function runFiiDiiHistoricalBacktest(params: {
     dhanMap.set(b.date, b);
   }
 
-  // Build ordered trading calendar combining Dhan bars + institutional dates
+  // Build ordered trading calendar combining Dhan bars, Yahoo ^NSEI closes, and institutional dates
   const niftyByDate = new Map<string, { open: number | null; close: number }>();
-  for (const row of institutionalRows) {
+  for (const row of allInstitutionalRows) {
     const dBar = dhanMap.get(row.date);
+    const yClose = confluenceSeries.nseiMap.get(row.date) ?? null;
     if (dBar && dBar.close > 0) {
       niftyByDate.set(row.date, { open: dBar.open, close: dBar.close });
     } else if (row.mcNiftyClose && row.mcNiftyClose > 0) {
       niftyByDate.set(row.date, { open: null, close: row.mcNiftyClose });
+    } else if (yClose !== null && yClose > 0) {
+      niftyByDate.set(row.date, { open: null, close: yClose });
     }
   }
   for (const b of dhanBars) {
@@ -1142,6 +1498,17 @@ export async function runFiiDiiHistoricalBacktest(params: {
       niftyByDate.set(b.date, { open: b.open, close: b.close });
     }
   }
+  for (const [d, close] of confluenceSeries.nseiMap.entries()) {
+    if (!niftyByDate.has(d) && close > 0 && d >= instFetchFrom && d <= toDate) {
+      niftyByDate.set(d, { open: null, close });
+    }
+  }
+
+  const overrideCloses = Array.from(niftyByDate.entries()).map(([date, val]) => ({
+    date,
+    close: val.close,
+  }));
+  const ema20Map = computeNiftyEma20Map(confluenceSeries.nseiMap, overrideCloses);
 
   const sortedNiftyDates = Array.from(niftyByDate.keys()).sort((a, b) => a.localeCompare(b));
 
@@ -1157,6 +1524,7 @@ export async function runFiiDiiHistoricalBacktest(params: {
 
   for (let i = 0; i < institutionalRows.length; i++) {
     const row = institutionalRows[i];
+    const fullIdx = allInstitutionalRows.findIndex((r) => r.date === row.date);
     const evalRes = evaluateFiiDiiFormula(row.fiiCash, row.diiCash, row.fiiIndexFutures);
     const currentNifty = niftyByDate.get(row.date);
     const currentClose = currentNifty?.close ?? null;
@@ -1206,14 +1574,23 @@ export async function runFiiDiiHistoricalBacktest(params: {
     }
 
     const rolling3dFiiCash =
-      i >= 2
+      fullIdx >= 2
         ? round2(
-            institutionalRows[i].fiiCash +
-              institutionalRows[i - 1].fiiCash +
-              institutionalRows[i - 2].fiiCash
+            allInstitutionalRows[fullIdx].fiiCash +
+              allInstitutionalRows[fullIdx - 1].fiiCash +
+              allInstitutionalRows[fullIdx - 2].fiiCash
           )
         : null;
-    const prevLs = i >= 1 ? institutionalRows[i - 1].fiiLongShortRatio ?? null : null;
+    const rolling5dFiiCash =
+      fullIdx >= 4
+        ? round2(
+            allInstitutionalRows
+              .slice(fullIdx - 4, fullIdx + 1)
+              .reduce((sum, item) => sum + item.fiiCash, 0)
+          )
+        : null;
+
+    const prevLs = fullIdx >= 1 ? allInstitutionalRows[fullIdx - 1].fiiLongShortRatio ?? null : null;
     const deltaLongShortRatio =
       row.fiiLongShortRatio !== null &&
       row.fiiLongShortRatio !== undefined &&
@@ -1221,6 +1598,14 @@ export async function runFiiDiiHistoricalBacktest(params: {
       prevLs !== undefined
         ? round2(row.fiiLongShortRatio - prevLs)
         : null;
+
+    const emaInfo = ema20Map.get(row.date) ?? null;
+    const niftyEma20 = emaInfo?.ema20 ?? null;
+    const niftyAboveEma20 =
+      currentClose !== null && niftyEma20 !== null ? currentClose >= niftyEma20 : emaInfo?.aboveEma20 ?? null;
+
+    const vixPt = confluenceSeries.vixMap.get(row.date) ?? null;
+    const spxPt = getSpxCueForIndianDate(confluenceSeries, row.date);
 
     backtestRows.push({
       date: row.date,
@@ -1235,7 +1620,18 @@ export async function runFiiDiiHistoricalBacktest(params: {
       fiiLongRatioPct: row.fiiLongRatioPct ?? null,
       fiiIndexFutureLong: row.fiiIndexFutureLong ?? null,
       fiiIndexFutureShort: row.fiiIndexFutureShort ?? null,
+      fiiNetCallOi: row.fiiNetCallOi ?? null,
+      fiiNetPutOi: row.fiiNetPutOi ?? null,
+      fiiNetOptionsBias: row.fiiNetOptionsBias ?? null,
+      clientNetIndexFutures: row.clientNetIndexFutures ?? null,
+      fiiVsClientFuturesSpread: row.fiiVsClientFuturesSpread ?? null,
       niftyClose: currentClose,
+      niftyEma20,
+      niftyAboveEma20,
+      indiaVix: vixPt?.close ?? null,
+      indiaVixChangePct: vixPt?.changePct ?? null,
+      sp500Close: spxPt?.close ?? null,
+      sp500ChangePct: spxPt?.changePct ?? null,
       verdict: evalRes.verdict,
       verdictReason: evalRes.verdictReason,
       formulaChecks: evalRes.formulaChecks,
@@ -1247,9 +1643,12 @@ export async function runFiiDiiHistoricalBacktest(params: {
         fiiStockFutures: row.fiiStockFutures ?? null,
         fiiLongShortRatio: row.fiiLongShortRatio ?? null,
         rolling3dFiiCash,
+        rolling5dFiiCash,
+        niftyAboveEma20,
         deltaLongShortRatio,
       }),
       rolling3dFiiCash,
+      rolling5dFiiCash,
       deltaLongShortRatio,
       nextTradingDate: nextDate,
       nextNiftyOpen: nextNifty?.open ?? null,
@@ -1299,7 +1698,7 @@ export async function runFiiDiiHistoricalBacktest(params: {
     niftySource:
       dhanBars.length > 0
         ? 'Dhan HQ API (NIFTY IDX_I Historical)'
-        : 'NSE/Institutional Closing NIFTY Benchmark',
+        : 'NSE / Yahoo Finance NIFTY Benchmark',
   };
 
   return {
@@ -1354,12 +1753,12 @@ export async function fetchFiiDiiPredictionByDate(params: {
     };
   }
 
-  const fromDate = addDaysIso(targetDate, -14);
+  const fromDate = addDaysIso(targetDate, -20);
   const rawTo = addDaysIso(targetDate, 10);
   const toDate = rawTo > gateStatus.istDate ? gateStatus.istDate : rawTo;
   const hasDhanCreds = Boolean(params.clientId && params.accessToken);
 
-  const [institutionalRows, dhanNiftyHist] = await Promise.all([
+  const [institutionalRows, dhanNiftyHist, confluenceSeries] = await Promise.all([
     fetchInstitutionalSeries(fromDate, toDate),
     hasDhanCreds
       ? fetchDhanIndexHistory({
@@ -1370,6 +1769,7 @@ export async function fetchFiiDiiPredictionByDate(params: {
           accessToken: String(params.accessToken),
         })
       : Promise.resolve({ ok: false, status: 401, bars: [] as DhanDailyBar[], error: 'No Dhan credentials' }),
+    fetchMarketConfluenceSeries(),
   ]);
 
   if (institutionalRows.length === 0) {
@@ -1393,10 +1793,14 @@ export async function fetchFiiDiiPredictionByDate(params: {
   }
 
   const matched = candidates[candidates.length - 1];
-  const matchedParticipantOi = await fetchNseParticipantOiForDate(matched.date);
   const matchedIdx = institutionalRows.findIndex((r) => r.date === matched.date);
   const prevInst = matchedIdx > 0 ? institutionalRows[matchedIdx - 1] : null;
   const nextInst = matchedIdx >= 0 && matchedIdx + 1 < institutionalRows.length ? institutionalRows[matchedIdx + 1] : null;
+
+  const [matchedParticipantOi, prevParticipantOi] = await Promise.all([
+    fetchNseParticipantOiForDate(matched.date),
+    prevInst ? fetchNseParticipantOiForDate(prevInst.date) : Promise.resolve(null),
+  ]);
 
   const dhanBars = dhanNiftyHist.ok ? dhanNiftyHist.bars : [];
   const dhanMap = new Map(dhanBars.map((b) => [b.date, b]));
@@ -1404,8 +1808,16 @@ export async function fetchFiiDiiPredictionByDate(params: {
   const dhanIdx = dhanBars.findIndex((b) => b.date === matched.date);
   const dhanPrev = dhanIdx > 0 ? dhanBars[dhanIdx - 1] : null;
 
-  const niftyClose = dhanMatch?.close ?? matched.mcNiftyClose ?? null;
-  const niftyPrevClose = dhanPrev?.close ?? matched.mcNiftyPrevClose ?? prevInst?.mcNiftyClose ?? null;
+  const niftyClose =
+    dhanMatch?.close ??
+    matched.mcNiftyClose ??
+    confluenceSeries.nseiMap.get(matched.date) ??
+    null;
+  const niftyPrevClose =
+    dhanPrev?.close ??
+    matched.mcNiftyPrevClose ??
+    prevInst?.mcNiftyClose ??
+    (prevInst ? confluenceSeries.nseiMap.get(prevInst.date) ?? null : null);
   let niftyChange: number | null = null;
   let niftyChangePct: number | null = null;
   if (niftyClose !== null && niftyPrevClose !== null && niftyPrevClose > 0) {
@@ -1413,12 +1825,53 @@ export async function fetchFiiDiiPredictionByDate(params: {
     niftyChangePct = round2(((niftyClose - niftyPrevClose) / niftyPrevClose) * 100);
   }
 
+  const overrideCloses = dhanBars.map((b) => ({ date: b.date, close: b.close }));
+  if (niftyClose !== null) {
+    overrideCloses.push({ date: matched.date, close: niftyClose });
+  }
+  const ema20Map = computeNiftyEma20Map(confluenceSeries.nseiMap, overrideCloses);
+  const emaInfo = ema20Map.get(matched.date) ?? null;
+  const niftyEma20 = emaInfo?.ema20 ?? null;
+  const niftyAboveEma20 =
+    niftyClose !== null && niftyEma20 !== null ? niftyClose >= niftyEma20 : emaInfo?.aboveEma20 ?? null;
+
+  const vixPoint = confluenceSeries.vixMap.get(matched.date) ?? null;
+  const spxPoint = getSpxCueForIndianDate(confluenceSeries, matched.date);
+
+  const rolling3dFiiCash =
+    matchedIdx >= 2
+      ? round2(
+          institutionalRows[matchedIdx].fiiCash +
+            institutionalRows[matchedIdx - 1].fiiCash +
+            institutionalRows[matchedIdx - 2].fiiCash
+        )
+      : null;
+  const rolling5dFiiCash =
+    matchedIdx >= 4
+      ? round2(
+          institutionalRows
+            .slice(matchedIdx - 4, matchedIdx + 1)
+            .reduce((sum, item) => sum + item.fiiCash, 0)
+        )
+      : null;
+
+  const deltaLongShortRatio =
+    matchedParticipantOi?.fiiLongShortRatio !== null &&
+    matchedParticipantOi?.fiiLongShortRatio !== undefined &&
+    prevParticipantOi?.fiiLongShortRatio !== null &&
+    prevParticipantOi?.fiiLongShortRatio !== undefined
+      ? round2(matchedParticipantOi.fiiLongShortRatio - prevParticipantOi.fiiLongShortRatio)
+      : null;
+
   const evalRes = evaluateFiiDiiFormula(matched.fiiCash, matched.diiCash, matched.fiiIndexFutures);
 
   // Next trading session outcome (if already settled after matched.date)
   const nextDhanAfter = dhanBars.find((b) => b.date > matched.date) || null;
   const nextDate = nextDhanAfter?.date ?? nextInst?.date ?? null;
-  const nextClose = nextDhanAfter?.close ?? nextInst?.mcNiftyClose ?? null;
+  const nextClose =
+    nextDhanAfter?.close ??
+    nextInst?.mcNiftyClose ??
+    (nextDate ? confluenceSeries.nseiMap.get(nextDate) ?? null : null);
 
   let nextDayOutcome: FiiDiiDailyPrediction['nextDayOutcome'] = null;
   if (niftyClose !== null && nextDate && nextClose !== null && nextClose > 0) {
@@ -1468,11 +1921,23 @@ export async function fetchFiiDiiPredictionByDate(params: {
       fiiLongRatioPct: matchedParticipantOi?.fiiLongRatioPct ?? null,
       fiiIndexFutureLong: matchedParticipantOi?.fiiIndexFutureLong ?? null,
       fiiIndexFutureShort: matchedParticipantOi?.fiiIndexFutureShort ?? null,
+      fiiNetCallOi: matchedParticipantOi?.fiiNetCallOi ?? null,
+      fiiNetPutOi: matchedParticipantOi?.fiiNetPutOi ?? null,
+      fiiNetOptionsBias: matchedParticipantOi?.fiiNetOptionsBias ?? null,
+      clientNetIndexFutures: matchedParticipantOi?.clientNetIndexFutures ?? null,
+      fiiVsClientFuturesSpread: matchedParticipantOi?.fiiVsClientFuturesSpread ?? null,
       niftyClose,
       niftyPrevClose,
       niftyChange,
       niftyChangePct,
-      indiaVix: null,
+      niftyEma20,
+      niftyAboveEma20,
+      indiaVix: vixPoint?.close ?? null,
+      indiaVixChangePct: vixPoint?.changePct ?? null,
+      sp500Close: spxPoint?.close ?? null,
+      sp500ChangePct: spxPoint?.changePct ?? null,
+      rolling3dFiiCash,
+      rolling5dFiiCash,
       verdict: evalRes.verdict,
       verdictLabel: evalRes.verdictLabel,
       verdictReason: evalRes.verdictReason,
@@ -1484,12 +1949,16 @@ export async function fetchFiiDiiPredictionByDate(params: {
         fiiIndexFutures: matched.fiiIndexFutures,
         fiiStockFutures: matched.fiiStockFutures ?? null,
         fiiLongShortRatio: matchedParticipantOi?.fiiLongShortRatio ?? null,
+        rolling3dFiiCash,
+        rolling5dFiiCash,
+        niftyAboveEma20,
+        deltaLongShortRatio,
       }),
       nextDayOutcome,
       sources: {
         cashSource: matched.cashSource,
         futuresSource: matched.futuresSource,
-        niftySource: dhanMatch ? 'Dhan HQ API (NIFTY IDX_I Historical)' : 'NSE/Institutional Historical Feed',
+        niftySource: dhanMatch ? 'Dhan HQ API (NIFTY IDX_I Historical)' : 'NSE / Yahoo Finance Historical Feed',
       },
     },
   };
@@ -2081,6 +2550,7 @@ export async function analyzeFiiDiiCollectiveTrend(params: {
   const fiiCashPositiveDays = primaryRows.filter((r) => r.fiiCash > 0).length;
   const fiiCashNegativeDays = primaryRows.filter((r) => r.fiiCash < 0).length;
   const rolling3dFiiCashEnd = endRow.rolling3dFiiCash ?? null;
+  const rolling5dFiiCashEnd = endRow.rolling5dFiiCash ?? null;
 
   const lsRows = selectedAsc.filter(
     (r) => r.fiiLongShortRatio !== null && r.fiiLongShortRatio !== undefined
@@ -2095,9 +2565,24 @@ export async function analyzeFiiDiiCollectiveTrend(params: {
   const startLongRatioPct = lsRows.length > 0 ? lsRows[0].fiiLongRatioPct ?? null : null;
   const endLongRatioPct = endRow.fiiLongRatioPct ?? null;
 
+  const endFiiNetCallOi = endRow.fiiNetCallOi ?? null;
+  const endFiiNetPutOi = endRow.fiiNetPutOi ?? null;
+  const endFiiNetOptionsBias = endRow.fiiNetOptionsBias ?? null;
+  const endClientNetIndexFutures = endRow.clientNetIndexFutures ?? null;
+  const endFiiVsClientSpread = endRow.fiiVsClientFuturesSpread ?? null;
+
   const niftyRows = selectedAsc.filter((r) => r.niftyClose !== null && r.niftyClose !== undefined);
   const startNiftyClose = niftyRows.length > 0 ? niftyRows[0].niftyClose : null;
   const endNiftyClose = endRow.niftyClose ?? (niftyRows.length > 0 ? niftyRows[niftyRows.length - 1].niftyClose : null);
+  const endNiftyEma20 = endRow.niftyEma20 ?? null;
+  const endNiftyAboveEma20 =
+    endRow.niftyAboveEma20 ??
+    (endNiftyClose !== null && endNiftyEma20 !== null ? endNiftyClose >= endNiftyEma20 : null);
+  const endIndiaVix = endRow.indiaVix ?? null;
+  const endIndiaVixChangePct = endRow.indiaVixChangePct ?? null;
+  const endSp500Close = endRow.sp500Close ?? null;
+  const endSp500ChangePct = endRow.sp500ChangePct ?? null;
+
   const periodNiftyPoints =
     startNiftyClose !== null && endNiftyClose !== null ? round2(endNiftyClose - startNiftyClose) : null;
   const periodNiftyReturnPct =
@@ -2152,11 +2637,40 @@ export async function analyzeFiiDiiCollectiveTrend(params: {
         : `${fiiCashPositiveDays} positive vs ${fiiCashNegativeDays} negative FII Cash days (avg ₹${avgFiiCashPerDay.toLocaleString('en-IN')} Cr/day)`,
   });
 
-  // 2. 3-Day Rolling FII Cash Momentum ending on target date (±2)
-  if (rolling3dFiiCashEnd !== null) {
+  // 2. 5-Day Rolling FII Cash Momentum ending on target date (±2)
+  if (rolling5dFiiCashEnd !== null) {
     collectiveMaxScore += 2;
-    const momPts =
-      rolling3dFiiCashEnd > 1000
+    const mom5Pts =
+      rolling5dFiiCashEnd > 1500
+        ? 2
+        : rolling5dFiiCashEnd > 0
+          ? 1
+          : rolling5dFiiCashEnd < -1500
+            ? -2
+            : rolling5dFiiCashEnd < 0
+              ? -1
+              : 0;
+    collectiveScore += mom5Pts;
+    signals.push({
+      label: `5-Day FII Cash Momentum (End ${endRow.displayDate})`,
+      value: `${rolling5dFiiCashEnd >= 0 ? '+' : '-'}₹${Math.abs(rolling5dFiiCashEnd).toLocaleString('en-IN')} Cr`,
+      impact: mom5Pts > 0 ? 'BULLISH' : mom5Pts < 0 ? 'BEARISH' : 'NEUTRAL',
+      points: mom5Pts,
+      detail: '5-session cumulative FII Cash flow (empirically strongest multi-day persistence filter)',
+    });
+  }
+
+  // 3. 3-Day Rolling FII Cash Momentum ending on target date (±1 when 5D present, else ±2)
+  if (rolling3dFiiCashEnd !== null) {
+    const has5d = rolling5dFiiCashEnd !== null;
+    collectiveMaxScore += has5d ? 1 : 2;
+    const momPts = has5d
+      ? rolling3dFiiCashEnd > 0
+        ? 1
+        : rolling3dFiiCashEnd < 0
+          ? -1
+          : 0
+      : rolling3dFiiCashEnd > 1000
         ? 2
         : rolling3dFiiCashEnd > 0
           ? 1
@@ -2175,7 +2689,24 @@ export async function analyzeFiiDiiCollectiveTrend(params: {
     });
   }
 
-  // 3. FII Index Futures (±1)
+  // 4. NIFTY vs 20-Day EMA Trend Alignment (±1)
+  if (endNiftyAboveEma20 !== null && endNiftyClose !== null && endNiftyEma20 !== null) {
+    collectiveMaxScore += 1;
+    const emaPts = endNiftyAboveEma20 ? 1 : -1;
+    collectiveScore += emaPts;
+    const distPct = round2(((endNiftyClose - endNiftyEma20) / endNiftyEma20) * 100);
+    signals.push({
+      label: 'NIFTY vs 20-Day EMA',
+      value: `${endNiftyClose.toLocaleString('en-IN')} vs ${endNiftyEma20.toLocaleString('en-IN')} (${distPct >= 0 ? '+' : ''}${distPct}%)`,
+      impact: emaPts > 0 ? 'BULLISH' : 'BEARISH',
+      points: emaPts,
+      detail: endNiftyAboveEma20
+        ? 'NIFTY trading above 20-day EMA — price structure confirms bullish continuation'
+        : 'NIFTY trading below 20-day EMA — bearish regime / overhead supply dominates',
+    });
+  }
+
+  // 5. FII Index Futures (±1)
   const futPts = totalFiiIndexFutures > 0 ? 1 : totalFiiIndexFutures < 0 ? -1 : 0;
   collectiveScore += futPts;
   signals.push({
@@ -2186,7 +2717,7 @@ export async function analyzeFiiDiiCollectiveTrend(params: {
     detail: 'Net index futures buying/selling across the period',
   });
 
-  // 4. Combined Cash Alignment (FII + DII) without counter-trend DII trap (±1)
+  // 6. Combined Cash Alignment (FII + DII) without counter-trend DII trap (±1)
   const alignPts =
     totalFiiCash > 0 && totalCombinedCash > 0
       ? 1
@@ -2207,7 +2738,7 @@ export async function analyzeFiiDiiCollectiveTrend(params: {
           : `DII counter-flow (${totalDiiCash >= 0 ? '+' : '-'}₹${Math.abs(totalDiiCash).toLocaleString('en-IN')} Cr) offset FII direction`,
   });
 
-  // 5. FII Long ÷ Short Ratio Trajectory (±1)
+  // 7. FII Long ÷ Short Ratio Trajectory (±1)
   if (endLongShortRatio !== null) {
     collectiveMaxScore += 1;
     const lsShift = deltaLongShortRatio ?? 0;
@@ -2230,7 +2761,7 @@ export async function analyzeFiiDiiCollectiveTrend(params: {
     });
   }
 
-  // 6. FII Stock Futures (±1)
+  // 8. FII Stock Futures (±1)
   if (totalFiiStockFutures !== null) {
     collectiveMaxScore += 1;
     const stkPts = totalFiiStockFutures > 0 ? 1 : totalFiiStockFutures < 0 ? -1 : 0;
@@ -2244,18 +2775,69 @@ export async function analyzeFiiDiiCollectiveTrend(params: {
     });
   }
 
+  // 9. Advisory Context: FII Options Bias & Retail (Client) Positioning (0 pt)
+  if (endFiiNetOptionsBias !== null || endClientNetIndexFutures !== null) {
+    signals.push({
+      label: 'Options OI & Client Positioning (Context)',
+      value:
+        endFiiNetOptionsBias !== null
+          ? `FII Opt ${endFiiNetOptionsBias >= 0 ? '+' : ''}${endFiiNetOptionsBias.toLocaleString('en-IN')} · Retail ${
+              endClientNetIndexFutures !== null
+                ? `${endClientNetIndexFutures >= 0 ? '+' : ''}${endClientNetIndexFutures.toLocaleString('en-IN')}`
+                : '—'
+            }`
+          : `Client Idx Fut ${endClientNetIndexFutures !== null ? `${endClientNetIndexFutures >= 0 ? '+' : ''}${endClientNetIndexFutures.toLocaleString('en-IN')}` : '—'}`,
+      impact:
+        endFiiNetOptionsBias !== null && endFiiNetOptionsBias > 0
+          ? 'BULLISH'
+          : endFiiVsClientSpread !== null && endFiiVsClientSpread < -50000
+            ? 'BEARISH'
+            : 'NEUTRAL',
+      points: 0,
+      detail: `Net Calls ${endFiiNetCallOi?.toLocaleString('en-IN') ?? '—'} vs Net Puts ${
+        endFiiNetPutOi?.toLocaleString('en-IN') ?? '—'
+      } · FII−Client Spread ${endFiiVsClientSpread !== null ? `${endFiiVsClientSpread >= 0 ? '+' : ''}${endFiiVsClientSpread.toLocaleString('en-IN')}` : '—'}`,
+    });
+  }
+
+  // 10. Advisory Context: India VIX & S&P 500 Overnight Cue (0 pt)
+  if (endIndiaVix !== null || endSp500Close !== null) {
+    const vixStr =
+      endIndiaVix !== null
+        ? `VIX ${endIndiaVix.toFixed(2)}${endIndiaVixChangePct !== null ? ` (${endIndiaVixChangePct >= 0 ? '+' : ''}${endIndiaVixChangePct}%)` : ''}`
+        : 'VIX —';
+    const spxStr =
+      endSp500Close !== null
+        ? `S&P ${endSp500Close.toLocaleString('en-IN')}${endSp500ChangePct !== null ? ` (${endSp500ChangePct >= 0 ? '+' : ''}${endSp500ChangePct}%)` : ''}`
+        : 'S&P —';
+    signals.push({
+      label: 'Volatility & Global Cue (VIX · S&P 500)',
+      value: `${vixStr} · ${spxStr}`,
+      impact:
+        endSp500ChangePct !== null && endSp500ChangePct > 0.3 && (endIndiaVixChangePct ?? 0) <= 0
+          ? 'BULLISH'
+          : endSp500ChangePct !== null && endSp500ChangePct < -0.3 && (endIndiaVixChangePct ?? 0) >= 0
+            ? 'BEARISH'
+            : 'NEUTRAL',
+      points: 0,
+      detail: 'Overnight US risk sentiment & India VIX regime (advisory volatility/gap risk gauge)',
+    });
+  }
+
+  const strongThreshold = collectiveMaxScore >= 8 ? 5 : 4;
+  const directionalThreshold = collectiveMaxScore >= 8 ? 3 : 2;
   let collectiveVerdict: FiiDiiCompositeTrend = 'NEUTRAL';
-  if (collectiveScore >= 4) collectiveVerdict = 'STRONG BULLISH';
-  else if (collectiveScore >= 2) collectiveVerdict = 'BULLISH';
-  else if (collectiveScore <= -4) collectiveVerdict = 'STRONG BEARISH';
-  else if (collectiveScore <= -2) collectiveVerdict = 'BEARISH';
+  if (collectiveScore >= strongThreshold) collectiveVerdict = 'STRONG BULLISH';
+  else if (collectiveScore >= directionalThreshold) collectiveVerdict = 'BULLISH';
+  else if (collectiveScore <= -strongThreshold) collectiveVerdict = 'STRONG BEARISH';
+  else if (collectiveScore <= -directionalThreshold) collectiveVerdict = 'BEARISH';
 
   const periodLabel =
     mode === 'date'
       ? `${endRow.displayDate} (with ${selectedAsc.length}-day trailing momentum)`
       : `${startRow.displayDate} to ${endRow.displayDate} (${primaryRows.length} sessions)`;
 
-  const collectiveSummary = `Collective Verdict across ${periodLabel}: ${collectiveVerdict} (${collectiveScore >= 0 ? '+' : ''}${collectiveScore}/${collectiveMaxScore}). FII Cash totaled ${totalFiiCash >= 0 ? '+' : '-'}₹${Math.abs(totalFiiCash).toLocaleString('en-IN')} Cr, FII Index Futures ${totalFiiIndexFutures >= 0 ? '+' : '-'}₹${Math.abs(totalFiiIndexFutures).toLocaleString('en-IN')} Cr${rolling3dFiiCashEnd !== null ? `, 3-Day FII Momentum ${rolling3dFiiCashEnd >= 0 ? '+' : '-'}₹${Math.abs(rolling3dFiiCashEnd).toLocaleString('en-IN')} Cr` : ''}${endLongShortRatio !== null ? `, and FII Long÷Short finished at ${endLongShortRatio.toFixed(2)}` : ''}.`;
+  const collectiveSummary = `Collective Verdict across ${periodLabel}: ${collectiveVerdict} (${collectiveScore >= 0 ? '+' : ''}${collectiveScore}/${collectiveMaxScore}). FII Cash totaled ${totalFiiCash >= 0 ? '+' : '-'}₹${Math.abs(totalFiiCash).toLocaleString('en-IN')} Cr${rolling5dFiiCashEnd !== null ? `, 5-Day FII Sum ${rolling5dFiiCashEnd >= 0 ? '+' : '-'}₹${Math.abs(rolling5dFiiCashEnd).toLocaleString('en-IN')} Cr` : ''}, FII Index Futures ${totalFiiIndexFutures >= 0 ? '+' : '-'}₹${Math.abs(totalFiiIndexFutures).toLocaleString('en-IN')} Cr${endNiftyAboveEma20 !== null ? `, NIFTY ${endNiftyAboveEma20 ? 'above' : 'below'} 20-EMA` : ''}${endLongShortRatio !== null ? `, and FII Long÷Short finished at ${endLongShortRatio.toFixed(2)}` : ''}.`;
 
   const metrics: FiiDiiCollectiveMetrics = {
     totalFiiCash,
@@ -2263,6 +2845,7 @@ export async function analyzeFiiDiiCollectiveTrend(params: {
     fiiCashPositiveDays,
     fiiCashNegativeDays,
     rolling3dFiiCashEnd,
+    rolling5dFiiCashEnd,
     totalDiiCash,
     totalCombinedCash,
     totalFiiIndexFutures,
@@ -2275,8 +2858,19 @@ export async function analyzeFiiDiiCollectiveTrend(params: {
     endLongRatioPct,
     endFiiLongContracts: endRow.fiiIndexFutureLong ?? null,
     endFiiShortContracts: endRow.fiiIndexFutureShort ?? null,
+    endFiiNetCallOi,
+    endFiiNetPutOi,
+    endFiiNetOptionsBias,
+    endClientNetIndexFutures,
+    endFiiVsClientSpread,
     startNiftyClose,
     endNiftyClose,
+    endNiftyEma20,
+    endNiftyAboveEma20,
+    endIndiaVix,
+    endIndiaVixChangePct,
+    endSp500Close,
+    endSp500ChangePct,
     periodNiftyPoints,
     periodNiftyReturnPct,
     compositeWinRatePct,

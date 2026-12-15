@@ -94,6 +94,12 @@ function formatPrice(val: number | null | undefined): string {
   });
 }
 
+function formatSignedContracts(val: number | null | undefined): string {
+  if (val === null || val === undefined || !Number.isFinite(val)) return '—';
+  const sign = val > 0 ? '+' : val < 0 ? '-' : '';
+  return `${sign}${Math.abs(Math.round(val)).toLocaleString('en-IN')}`;
+}
+
 function evaluateClientFormula(fiiCash: number, diiCash: number, fiiIndexFutures: number) {
   const combinedCash = Math.round((fiiCash + diiCash) * 100) / 100;
   const allPositive = fiiCash > 0 && diiCash > 0 && fiiIndexFutures > 0 && combinedCash > 0;
@@ -312,6 +318,8 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
     const headers = [
       'Date',
       'FII_Cash_Cr',
+      '3D_FII_Cash_Cr',
+      '5D_FII_Cash_Cr',
       'DII_Cash_Cr',
       'Combined_Cash_Cr',
       'FII_Index_Futures_Cr',
@@ -321,7 +329,18 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
       'FII_Long_Short_Ratio',
       'FII_Idx_Fut_Long_Contracts',
       'FII_Idx_Fut_Short_Contracts',
+      'FII_Net_Call_OI',
+      'FII_Net_Put_OI',
+      'FII_Net_Options_Bias',
+      'Client_Net_Idx_Futures',
+      'FII_vs_Client_Spread',
       'NIFTY_Close',
+      'NIFTY_20_EMA',
+      'Above_20_EMA',
+      'India_VIX',
+      'India_VIX_Chg_Pct',
+      'SP500_Close',
+      'SP500_Chg_Pct',
       'Verdict_Tomorrow',
       'Composite_Trend',
       'Composite_Score',
@@ -336,6 +355,8 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
       [
         r.date,
         r.fiiCash,
+        r.rolling3dFiiCash ?? '',
+        r.rolling5dFiiCash ?? '',
         r.diiCash,
         r.combinedCash,
         r.fiiIndexFutures,
@@ -345,7 +366,18 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
         r.fiiLongShortRatio ?? '',
         r.fiiIndexFutureLong ?? '',
         r.fiiIndexFutureShort ?? '',
+        r.fiiNetCallOi ?? '',
+        r.fiiNetPutOi ?? '',
+        r.fiiNetOptionsBias ?? '',
+        r.clientNetIndexFutures ?? '',
+        r.fiiVsClientFuturesSpread ?? '',
         r.niftyClose ?? '',
+        r.niftyEma20 ?? '',
+        r.niftyAboveEma20 === null || r.niftyAboveEma20 === undefined ? '' : r.niftyAboveEma20 ? 'YES' : 'NO',
+        r.indiaVix ?? '',
+        r.indiaVixChangePct ?? '',
+        r.sp500Close ?? '',
+        r.sp500ChangePct ?? '',
         r.verdict,
         r.compositeTrend ?? '',
         r.compositeScore !== undefined && r.compositeMaxScore !== undefined
@@ -1273,7 +1305,7 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
                   <span>Collective Date &amp; Week FII/DII Trend Analyzer</span>
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Search any specific date, week, or custom range to evaluate cumulative FII Cash, 3-Day FII Momentum, Index Futures, Combined Cash alignment, and FII Long ÷ Short trajectory into one collective verdict.
+                  Search any specific date, week, or custom range to evaluate cumulative FII Cash, 3D &amp; 5D FII Momentum, NIFTY 20-EMA alignment, Index Futures, Combined Cash, and FII Long ÷ Short trajectory alongside VIX, S&amp;P 500, and Options OI confluences.
                 </p>
               </div>
               {collectiveResult?.rows && collectiveResult.rows.length > 0 && (
@@ -1605,6 +1637,111 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
                 </div>
               </div>
 
+              {/* Extended Confluence Strip: 5D Momentum, 20-EMA, VIX/S&P 500, Options & Client Spread */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 space-y-1">
+                  <div className="text-[11px] font-semibold uppercase text-slate-500">
+                    5-Day FII Cash Momentum
+                  </div>
+                  <div
+                    className={`text-lg font-bold font-mono tabular-nums ${
+                      collectiveResult.metrics.rolling5dFiiCashEnd === null
+                        ? 'text-slate-400'
+                        : collectiveResult.metrics.rolling5dFiiCashEnd >= 0
+                          ? 'text-emerald-700'
+                          : 'text-rose-700'
+                    }`}
+                  >
+                    {formatCrores(collectiveResult.metrics.rolling5dFiiCashEnd)}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500">
+                    3D Sum: {formatCrores(collectiveResult.metrics.rolling3dFiiCashEnd)}
+                  </div>
+                </div>
+
+                <div className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 space-y-1">
+                  <div className="text-[11px] font-semibold uppercase text-slate-500">
+                    NIFTY vs 20-Day EMA
+                  </div>
+                  <div
+                    className={`text-lg font-bold font-mono tabular-nums ${
+                      collectiveResult.metrics.endNiftyAboveEma20 === null
+                        ? 'text-slate-400'
+                        : collectiveResult.metrics.endNiftyAboveEma20
+                          ? 'text-emerald-700'
+                          : 'text-rose-700'
+                    }`}
+                  >
+                    {collectiveResult.metrics.endNiftyAboveEma20 === null
+                      ? '—'
+                      : collectiveResult.metrics.endNiftyAboveEma20
+                        ? 'Above 20-EMA'
+                        : 'Below 20-EMA'}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500">
+                    20-EMA: {formatPrice(collectiveResult.metrics.endNiftyEma20)} · Close:{' '}
+                    {formatPrice(collectiveResult.metrics.endNiftyClose)}
+                  </div>
+                </div>
+
+                <div className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 space-y-1">
+                  <div className="text-[11px] font-semibold uppercase text-slate-500">
+                    India VIX &amp; S&amp;P 500 Cue
+                  </div>
+                  <div className="text-lg font-bold font-mono tabular-nums text-slate-900 flex items-baseline justify-between gap-2">
+                    <span>
+                      VIX{' '}
+                      {collectiveResult.metrics.endIndiaVix !== null
+                        ? collectiveResult.metrics.endIndiaVix.toFixed(2)
+                        : '—'}
+                    </span>
+                    {collectiveResult.metrics.endIndiaVixChangePct !== null && (
+                      <span
+                        className={`text-xs font-semibold ${
+                          collectiveResult.metrics.endIndiaVixChangePct <= 0
+                            ? 'text-emerald-700'
+                            : 'text-rose-700'
+                        }`}
+                      >
+                        {collectiveResult.metrics.endIndiaVixChangePct >= 0 ? '+' : ''}
+                        {collectiveResult.metrics.endIndiaVixChangePct}%
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500">
+                    S&amp;P 500:{' '}
+                    {collectiveResult.metrics.endSp500Close !== null
+                      ? `${formatPrice(collectiveResult.metrics.endSp500Close)} (${
+                          collectiveResult.metrics.endSp500ChangePct !== null
+                            ? `${collectiveResult.metrics.endSp500ChangePct >= 0 ? '+' : ''}${collectiveResult.metrics.endSp500ChangePct}%`
+                            : '—'
+                        })`
+                      : '—'}
+                  </div>
+                </div>
+
+                <div className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 space-y-1">
+                  <div className="text-[11px] font-semibold uppercase text-slate-500">
+                    FII Net Options &amp; Client Spread
+                  </div>
+                  <div
+                    className={`text-lg font-bold font-mono tabular-nums ${
+                      collectiveResult.metrics.endFiiNetOptionsBias === null
+                        ? 'text-slate-400'
+                        : collectiveResult.metrics.endFiiNetOptionsBias >= 0
+                          ? 'text-emerald-700'
+                          : 'text-rose-700'
+                    }`}
+                  >
+                    Opt Bias: {formatSignedContracts(collectiveResult.metrics.endFiiNetOptionsBias)}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500">
+                    Retail Fut: {formatSignedContracts(collectiveResult.metrics.endClientNetIndexFutures)} · Spread:{' '}
+                    {formatSignedContracts(collectiveResult.metrics.endFiiVsClientSpread)}
+                  </div>
+                </div>
+              </div>
+
               {/* Signal Breakdown Cards */}
               {collectiveResult.signals && collectiveResult.signals.length > 0 && (
                 <div className="space-y-2.5">
@@ -1657,12 +1794,16 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
                           <th className="py-2.5 px-3 font-semibold">Date</th>
                           <th className="py-2.5 px-3 font-semibold text-right">FII Cash</th>
                           <th className="py-2.5 px-3 font-semibold text-right">3D FII Sum</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">5D FII Sum</th>
                           <th className="py-2.5 px-3 font-semibold text-right">DII Cash</th>
                           <th className="py-2.5 px-3 font-semibold text-right">Combined Cash</th>
                           <th className="py-2.5 px-3 font-semibold text-right">FII Idx Futures</th>
                           <th className="py-2.5 px-3 font-semibold text-right">FII Long %</th>
                           <th className="py-2.5 px-3 font-semibold text-right">Long ÷ Short</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">FII Net Opt</th>
                           <th className="py-2.5 px-3 font-semibold text-right">NIFTY Close</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">vs 20-EMA</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">VIX</th>
                           <th className="py-2.5 px-3 font-semibold">Composite Trend</th>
                           <th className="py-2.5 px-3 font-semibold text-right">Next-Day Move</th>
                         </tr>
@@ -1704,6 +1845,19 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
                               }`}
                             >
                               {formatCrores(row.rolling3dFiiCash)}
+                            </td>
+                            <td
+                              className={`py-2.5 px-3 text-right whitespace-nowrap font-semibold ${
+                                row.rolling5dFiiCash === null || row.rolling5dFiiCash === undefined
+                                  ? 'text-slate-400'
+                                  : row.rolling5dFiiCash > 0
+                                    ? 'text-emerald-700'
+                                    : row.rolling5dFiiCash < 0
+                                      ? 'text-rose-700'
+                                      : 'text-slate-600'
+                              }`}
+                            >
+                              {formatCrores(row.rolling5dFiiCash)}
                             </td>
                             <td
                               className={`py-2.5 px-3 text-right whitespace-nowrap font-semibold ${
@@ -1764,8 +1918,45 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
                                 ? row.fiiLongShortRatio.toFixed(2)
                                 : '—'}
                             </td>
+                            <td
+                              className={`py-2.5 px-3 text-right whitespace-nowrap font-semibold ${
+                                row.fiiNetOptionsBias === null || row.fiiNetOptionsBias === undefined
+                                  ? 'text-slate-400'
+                                  : row.fiiNetOptionsBias >= 0
+                                    ? 'text-emerald-700'
+                                    : 'text-rose-700'
+                              }`}
+                              title={
+                                row.fiiNetCallOi !== null && row.fiiNetPutOi !== null
+                                  ? `Calls: ${formatSignedContracts(row.fiiNetCallOi)} · Puts: ${formatSignedContracts(row.fiiNetPutOi)}`
+                                  : undefined
+                              }
+                            >
+                              {formatSignedContracts(row.fiiNetOptionsBias)}
+                            </td>
                             <td className="py-2.5 px-3 text-right whitespace-nowrap text-slate-800">
                               {formatPrice(row.niftyClose)}
+                            </td>
+                            <td
+                              className={`py-2.5 px-3 text-right whitespace-nowrap font-semibold ${
+                                row.niftyAboveEma20 === null || row.niftyAboveEma20 === undefined
+                                  ? 'text-slate-400'
+                                  : row.niftyAboveEma20
+                                    ? 'text-emerald-700'
+                                    : 'text-rose-700'
+                              }`}
+                              title={row.niftyEma20 ? `20-EMA: ${formatPrice(row.niftyEma20)}` : undefined}
+                            >
+                              {row.niftyAboveEma20 === null || row.niftyAboveEma20 === undefined
+                                ? '—'
+                                : row.niftyAboveEma20
+                                  ? 'Above'
+                                  : 'Below'}
+                            </td>
+                            <td className="py-2.5 px-3 text-right whitespace-nowrap text-slate-700">
+                              {row.indiaVix !== null && row.indiaVix !== undefined
+                                ? row.indiaVix.toFixed(2)
+                                : '—'}
                             </td>
                             <td
                               className="py-2.5 px-3 whitespace-nowrap font-sans"
@@ -2292,6 +2483,162 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
               </div>
             </div>
 
+            {/* Market & Options Confluence Strip */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {/* 5-Day & 3-Day FII Cash Momentum */}
+              <div className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-600">5-Day FII Cash</span>
+                  <span
+                    className={`font-bold ${
+                      latestPrediction.rolling5dFiiCash === null ||
+                      latestPrediction.rolling5dFiiCash === undefined
+                        ? 'text-slate-400'
+                        : latestPrediction.rolling5dFiiCash > 0
+                          ? 'text-emerald-700'
+                          : 'text-rose-700'
+                    }`}
+                  >
+                    {latestPrediction.rolling5dFiiCash === null ||
+                    latestPrediction.rolling5dFiiCash === undefined
+                      ? 'N/A'
+                      : latestPrediction.rolling5dFiiCash >= 0
+                        ? 'Positive'
+                        : 'Negative'}
+                  </span>
+                </div>
+                <div
+                  className={`text-lg font-bold font-mono tabular-nums ${
+                    latestPrediction.rolling5dFiiCash === null ||
+                    latestPrediction.rolling5dFiiCash === undefined
+                      ? 'text-slate-400'
+                      : latestPrediction.rolling5dFiiCash >= 0
+                        ? 'text-emerald-700'
+                        : 'text-rose-700'
+                  }`}
+                >
+                  {formatCrores(latestPrediction.rolling5dFiiCash)}
+                </div>
+                <div className="text-[11px] font-mono text-slate-500">
+                  3D FII Sum: {formatCrores(latestPrediction.rolling3dFiiCash)}
+                </div>
+              </div>
+
+              {/* NIFTY vs 20-Day EMA */}
+              <div className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-600">NIFTY vs 20-Day EMA</span>
+                  <span
+                    className={`font-bold ${
+                      latestPrediction.niftyAboveEma20 === null ||
+                      latestPrediction.niftyAboveEma20 === undefined
+                        ? 'text-slate-400'
+                        : latestPrediction.niftyAboveEma20
+                          ? 'text-emerald-700'
+                          : 'text-rose-700'
+                    }`}
+                  >
+                    {latestPrediction.niftyAboveEma20 === null ||
+                    latestPrediction.niftyAboveEma20 === undefined
+                      ? 'N/A'
+                      : latestPrediction.niftyAboveEma20
+                        ? 'Above'
+                        : 'Below'}
+                  </span>
+                </div>
+                <div
+                  className={`text-lg font-bold font-mono tabular-nums ${
+                    latestPrediction.niftyAboveEma20 === null ||
+                    latestPrediction.niftyAboveEma20 === undefined
+                      ? 'text-slate-400'
+                      : latestPrediction.niftyAboveEma20
+                        ? 'text-emerald-700'
+                        : 'text-rose-700'
+                  }`}
+                >
+                  {formatPrice(latestPrediction.niftyEma20)}
+                </div>
+                <div className="text-[11px] font-mono text-slate-500">
+                  Spot: {formatPrice(latestPrediction.niftyClose)}
+                </div>
+              </div>
+
+              {/* India VIX & S&P 500 Overnight Cue */}
+              <div className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-600">India VIX &amp; S&amp;P 500</span>
+                  {latestPrediction.indiaVixChangePct !== null &&
+                    latestPrediction.indiaVixChangePct !== undefined && (
+                      <span
+                        className={`font-mono font-bold ${
+                          latestPrediction.indiaVixChangePct <= 0 ? 'text-emerald-700' : 'text-rose-700'
+                        }`}
+                      >
+                        {latestPrediction.indiaVixChangePct >= 0 ? '+' : ''}
+                        {latestPrediction.indiaVixChangePct}% VIX
+                      </span>
+                    )}
+                </div>
+                <div className="text-lg font-bold font-mono tabular-nums text-slate-900">
+                  VIX{' '}
+                  {latestPrediction.indiaVix !== null && latestPrediction.indiaVix !== undefined
+                    ? latestPrediction.indiaVix.toFixed(2)
+                    : '—'}
+                </div>
+                <div className="text-[11px] font-mono text-slate-500">
+                  S&amp;P 500:{' '}
+                  {latestPrediction.sp500Close !== null && latestPrediction.sp500Close !== undefined
+                    ? `${formatPrice(latestPrediction.sp500Close)} (${
+                        latestPrediction.sp500ChangePct !== null &&
+                        latestPrediction.sp500ChangePct !== undefined
+                          ? `${latestPrediction.sp500ChangePct >= 0 ? '+' : ''}${latestPrediction.sp500ChangePct}%`
+                          : '—'
+                      })`
+                    : '—'}
+                </div>
+              </div>
+
+              {/* FII Net Index Options OI & Client Futures Divergence */}
+              <div className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-600">FII Net Options OI</span>
+                  <span
+                    className={`font-bold ${
+                      latestPrediction.fiiNetOptionsBias === null ||
+                      latestPrediction.fiiNetOptionsBias === undefined
+                        ? 'text-slate-400'
+                        : latestPrediction.fiiNetOptionsBias >= 0
+                          ? 'text-emerald-700'
+                          : 'text-rose-700'
+                    }`}
+                  >
+                    {latestPrediction.fiiNetOptionsBias === null ||
+                    latestPrediction.fiiNetOptionsBias === undefined
+                      ? 'N/A'
+                      : latestPrediction.fiiNetOptionsBias >= 0
+                        ? 'Call Bias'
+                        : 'Put Bias'}
+                  </span>
+                </div>
+                <div
+                  className={`text-lg font-bold font-mono tabular-nums ${
+                    latestPrediction.fiiNetOptionsBias === null ||
+                    latestPrediction.fiiNetOptionsBias === undefined
+                      ? 'text-slate-400'
+                      : latestPrediction.fiiNetOptionsBias >= 0
+                        ? 'text-emerald-700'
+                        : 'text-rose-700'
+                  }`}
+                >
+                  {formatSignedContracts(latestPrediction.fiiNetOptionsBias)}
+                </div>
+                <div className="text-[11px] font-mono text-slate-500">
+                  Retail Fut: {formatSignedContracts(latestPrediction.clientNetIndexFutures)} · Spread:{' '}
+                  {formatSignedContracts(latestPrediction.fiiVsClientFuturesSpread)}
+                </div>
+              </div>
+            </div>
+
             {/* 4/4 Formula Checklist */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="border border-slate-200 rounded-xl p-4 space-y-2.5 bg-white">
@@ -2546,6 +2893,7 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
                     <tr>
                       <th className="py-2.5 px-3 font-semibold">Date</th>
                       <th className="py-2.5 px-3 font-semibold text-right">FII Cash</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">5D FII Sum</th>
                       <th className="py-2.5 px-3 font-semibold text-right">DII Cash</th>
                       <th className="py-2.5 px-3 font-semibold text-right">Combined Cash</th>
                       <th className="py-2.5 px-3 font-semibold text-right">FII Idx Futures</th>
@@ -2553,7 +2901,10 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
                       <th className="py-2.5 px-3 font-semibold text-right">FII Idx Options</th>
                       <th className="py-2.5 px-3 font-semibold text-right">FII Long %</th>
                       <th className="py-2.5 px-3 font-semibold text-right">Long ÷ Short</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">FII Net Opt</th>
                       <th className="py-2.5 px-3 font-semibold text-right">NIFTY Close</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">vs 20-EMA</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">VIX</th>
                       <th className="py-2.5 px-3 font-semibold">Tomorrow Verdict</th>
                       <th className="py-2.5 px-3 font-semibold">Composite Trend</th>
                       <th className="py-2.5 px-3 font-semibold">Next Trading Day</th>
@@ -2564,7 +2915,7 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
                   <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
                     {filteredBacktestRows.length === 0 ? (
                       <tr>
-                        <td colSpan={15} className="py-8 text-center text-slate-500 font-sans">
+                        <td colSpan={19} className="py-8 text-center text-slate-500 font-sans">
                           No sessions match the selected verdict filter in this {lookbackDays}-day window.
                         </td>
                       </tr>
@@ -2590,6 +2941,19 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
                             }`}
                           >
                             {formatCrores(row.fiiCash)}
+                          </td>
+                          <td
+                            className={`py-2.5 px-3 text-right whitespace-nowrap font-semibold ${
+                              row.rolling5dFiiCash === null || row.rolling5dFiiCash === undefined
+                                ? 'text-slate-400'
+                                : row.rolling5dFiiCash > 0
+                                  ? 'text-emerald-700'
+                                  : row.rolling5dFiiCash < 0
+                                    ? 'text-rose-700'
+                                    : 'text-slate-600'
+                            }`}
+                          >
+                            {formatCrores(row.rolling5dFiiCash)}
                           </td>
                           <td
                             className={`py-2.5 px-3 text-right whitespace-nowrap font-semibold ${
@@ -2694,8 +3058,45 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
                               ? row.fiiLongShortRatio.toFixed(2)
                               : '—'}
                           </td>
+                          <td
+                            className={`py-2.5 px-3 text-right whitespace-nowrap font-semibold ${
+                              row.fiiNetOptionsBias === null || row.fiiNetOptionsBias === undefined
+                                ? 'text-slate-400'
+                                : row.fiiNetOptionsBias >= 0
+                                  ? 'text-emerald-700'
+                                  : 'text-rose-700'
+                            }`}
+                            title={
+                              row.fiiNetCallOi !== null && row.fiiNetPutOi !== null
+                                ? `Net Calls: ${formatSignedContracts(row.fiiNetCallOi)} · Net Puts: ${formatSignedContracts(row.fiiNetPutOi)}`
+                                : undefined
+                            }
+                          >
+                            {formatSignedContracts(row.fiiNetOptionsBias)}
+                          </td>
                           <td className="py-2.5 px-3 text-right whitespace-nowrap text-slate-800">
                             {formatPrice(row.niftyClose)}
+                          </td>
+                          <td
+                            className={`py-2.5 px-3 text-right whitespace-nowrap font-semibold ${
+                              row.niftyAboveEma20 === null || row.niftyAboveEma20 === undefined
+                                ? 'text-slate-400'
+                                : row.niftyAboveEma20
+                                  ? 'text-emerald-700'
+                                  : 'text-rose-700'
+                            }`}
+                            title={row.niftyEma20 ? `20-EMA: ${formatPrice(row.niftyEma20)}` : undefined}
+                          >
+                            {row.niftyAboveEma20 === null || row.niftyAboveEma20 === undefined
+                              ? '—'
+                              : row.niftyAboveEma20
+                                ? 'Above'
+                                : 'Below'}
+                          </td>
+                          <td className="py-2.5 px-3 text-right whitespace-nowrap text-slate-700">
+                            {row.indiaVix !== null && row.indiaVix !== undefined
+                              ? row.indiaVix.toFixed(2)
+                              : '—'}
                           </td>
                           <td className="py-2.5 px-3 whitespace-nowrap font-sans">
                             <span

@@ -11,6 +11,7 @@ export interface SuperOrbBreakParams {
   breakPctAbove: number;
   isBullishQualified: boolean;
   currentIstTimeStr: string;
+  fallbackTimeStr?: string;
 }
 
 export interface SuperOrbBreakResult {
@@ -87,7 +88,8 @@ export function evaluateSuperOrbBreak({
   close,
   breakPctAbove,
   isBullishQualified,
-  currentIstTimeStr
+  currentIstTimeStr,
+  fallbackTimeStr
 }: SuperOrbBreakParams): SuperOrbBreakResult {
   const emptyResult: SuperOrbBreakResult = {
     hasLowerBbOrbBreak: false,
@@ -204,7 +206,7 @@ export function evaluateSuperOrbBreak({
 
   let liveBreakTime = '';
   if (!oneMinBreakTime && !fifteenMinBreakTime && touchedVia1m && breakPctAbove > 0.20) {
-    liveBreakTime = currentIstTimeStr;
+    liveBreakTime = fallbackTimeStr || currentIstTimeStr;
     detectedViaOneMin = true;
   }
 

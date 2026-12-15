@@ -35,7 +35,8 @@ function getISTDateTime(tsVal: any): { dateStr: string; hours: number; minutes: 
       const parts = formatted.split(', ');
       if (parts.length >= 2) {
         const [dPart, tPart] = parts;
-        const [h, m] = tPart.split(':').map((n) => parseInt(n, 10));
+        const [rawH, m] = tPart.split(':').map((n) => parseInt(n, 10));
+        const h = rawH === 24 ? 0 : rawH;
         return { dateStr: dPart.trim(), hours: h, minutes: m };
       }
     } catch (e) {
@@ -589,7 +590,8 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
               const parts = formatted.split(', ');
               if (parts.length >= 2) {
                 const [dPart, tPart] = parts;
-                const [h, m] = tPart.split(':').map((n) => parseInt(n, 10));
+                const [rawH, m] = tPart.split(':').map((n) => parseInt(n, 10));
+                const h = rawH === 24 ? 0 : rawH;
                 return { dateStr: dPart.trim(), hours: h, minutes: m };
               }
             } catch (e) {
