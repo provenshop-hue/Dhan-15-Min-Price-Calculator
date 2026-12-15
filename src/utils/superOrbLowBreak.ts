@@ -1,4 +1,5 @@
 import { StockCalculated } from '../types';
+import { calculateSupertrend } from './supertrend';
 
 export interface SuperOrbLowBreakParams {
   stock: StockCalculated;
@@ -17,6 +18,8 @@ export interface SuperOrbLowBreakResult {
   superOrbLowRsi: number;
   superOrbLowS1Level: number;
   superOrbLowS1Status: string;
+  superOrbLowAboveS1Pct: number;
+  superOrbLowSupertrendLine: number;
   superOrbLowBbLower: number;
   superOrbLowOpeningOpen: number;
   superOrbLowOpeningHigh: number;
@@ -26,9 +29,11 @@ export interface SuperOrbLowBreakResult {
 
 /**
  * Evaluates SUPER ORB Low Break on the opening 09:15–09:30 AM 15m candle close:
- * 1. Opening candle RSI between 25 and 32 (inclusive: 25 <= RSI <= 32).
- * 2. Opening candle crosses / breaks S1 Pivot Point.
- * 3. Opening candle closes strictly OUTSIDE (below) the Lower Bollinger Band.
+ * 1. Opening candle RSI between 25 and 32 (25 <= RSI <= 32).
+ * 2. SuperTrend(10, 3) must be BEARISH on the opening 15m candle close.
+ * 3. Opening break candle crosses S1 Pivot Point AND does NOT cross more than 20% above S1
+ *    (at most 20% of the break candle's range sits above S1 Pivot).
+ * 4. Opening candle closes strictly OUTSIDE (below) the Lower Bollinger Band.
  * Signal appears at 9:30 AM once the opening 15-minute candle closes.
  */
 export function evaluateSuperOrbLowBreak({
@@ -47,6 +52,8 @@ export function evaluateSuperOrbLowBreak({
     superOrbLowRsi: 0,
     superOrbLowS1Level: 0,
     superOrbLowS1Status: '',
+    superOrbLowAboveS1Pct: 0,
+    superOrbLowSupertrendLine: 0,
     superOrbLowBbLower: 0,
     superOrbLowOpeningOpen: 0,
     superOrbLowOpeningHigh: 0,
@@ -87,7 +94,26 @@ export function evaluateSuperOrbLowBreak({
     return emptyResult;
   }
 
-  // Condition 2: Cross S1 Pivot Point
+  // Condition 2: SuperTrend(10, 3) MUST be BEARISH as of the 9:30 AM candle close
+  const priorCandles = (stock.priorRsiTail || [])
+    .map((p) => {
+      const pOpen = p.open ?? p.close;
+      const pHigh = p.high ?? Math.max(pOpen, p.close);
+      const pLow = p.low ?? Math.min(pOpen, p.close);
+      return { high: pHigh, low: pLow, close: p.close };
+    })
+    .filter((c) => c.high > 0 && c.low > 0 && c.close > 0);
+
+  const stCandles = [...priorCandles, { high: fHigh, low: fLow, close: fClose }];
+  if (stCandles.length < 2) {
+    return emptyResult;
+  }
+  const stResult = calculateSupertrend(stCandles, 10, 3);
+  if (!stResult.isBearish) {
+    return emptyResult;
+  }
+
+  // Condition 3: Cross S1 Pivot Point AND break candle must not cross more than 20% above S1 Pivot Point
   const prevC = stock.previousClose && stock.previousClose > 0 ? stock.previousClose : fOpen;
   const prevHigh =
     stock.previousDayHigh && stock.previousDayHigh > 0 ? stock.previousDayHigh : (high > 0 ? high : fHigh);
@@ -101,7 +127,14 @@ export function evaluateSuperOrbLowBreak({
     return emptyResult;
   }
 
-  // Condition 3: Close strictly OUTSIDE (below) the Lower Bollinger Band
+  const candleRange = Math.max(0.0001, fHigh - fLow);
+  const aboveS1Dist = Math.max(0, fHigh - s1Level);
+  const aboveS1Pct = Math.round((aboveS1Dist / candleRange) * 100 * 100) / 100;
+  if (aboveS1Pct > 20) {
+    return emptyResult;
+  }
+
+  // Condition 4: Close strictly OUTSIDE (below) the Lower Bollinger Band
   let lowerBand = firstCandle.bollingerLower ?? 0;
   if (!lowerBand || lowerBand <= 0) {
     const bbSlice = priorClosesSeries.slice(-19).concat([fClose]);
@@ -124,6 +157,8 @@ export function evaluateSuperOrbLowBreak({
     superOrbLowRsi: Math.round(fRsi * 10) / 10,
     superOrbLowS1Level: Math.round(s1Level * 100) / 100,
     superOrbLowS1Status: fClose <= s1Level ? 'Closed Below S1' : 'Crossed S1',
+    superOrbLowAboveS1Pct: aboveS1Pct,
+    superOrbLowSupertrendLine: stResult.supertrendLine,
     superOrbLowBbLower: Math.round(lowerBand * 100) / 100,
     superOrbLowOpeningOpen: Math.round(fOpen * 100) / 100,
     superOrbLowOpeningHigh: Math.round(fHigh * 100) / 100,

@@ -342,7 +342,7 @@ export function createExpressApp() {
 
 apiRouter.post('/dhan/intraday-15m', async (req, res) => {
     try {
-      let { clientId, accessToken, securityId, symbol, date } = req.body;
+      let { clientId, accessToken, securityId, symbol, date } = req.body || {};
 
       // Fallback to global saved settings or process.env if missing
       const globalSettings = loadGlobalSettings();
@@ -569,16 +569,16 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
       }
 
       let foundDate = targetDate;
-      let openCandles = result.data?.open;
+      const openCandles: any[] = Array.isArray(result.data?.open) ? result.data.open : [];
 
       // Only query 1m chart if 15m stream has no data (e.g., 09:30 AM opening edge) or caller explicitly requested include1m
       let oneMinResult: { ok: boolean; data: any } = { ok: false, data: null };
-      if (req.body.include1m === true || !openCandles || !Array.isArray(openCandles) || openCandles.length === 0) {
+      if (req.body?.include1m === true || openCandles.length === 0) {
         oneMinResult = await fetch1mCandles(targetDate);
       }
 
       const oneMinHasBars = Boolean(oneMinResult?.ok && Array.isArray(oneMinResult?.data?.open) && oneMinResult.data.open.length > 0);
-      if ((!openCandles || !Array.isArray(openCandles) || openCandles.length === 0) && !oneMinHasBars) {
+      if (openCandles.length === 0 && !oneMinHasBars) {
         return res.status(result.status && result.status >= 400 ? result.status : 404).json({
           success: false,
           error: dhanErrMsg
@@ -712,11 +712,11 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
               }
             }
           }
-          if (first1mO === null) {
-            first1mO = Number(data1m.open[0]);
-            first1mH = Number(data1m.high[0]);
-            first1mL = Number(data1m.low[0]);
-            first1mC = Number(data1m.close[0]);
+          if (first1mO === null && data1m.open.length > 0) {
+            first1mO = Number(data1m.open[0]) || 0;
+            first1mH = Number(data1m.high?.[0]) || 0;
+            first1mL = Number(data1m.low?.[0]) || 0;
+            first1mC = Number(data1m.close?.[0]) || 0;
           }
         }
 
@@ -790,7 +790,7 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
         // If 15m stream lags right at 09:30 AM IST, build 09:15 AM 15m candle from real 1m 09:15-09:29 bars
         if (targetSessionCandles.length === 0 && !oneMinHasBars && isCurrentSessionEarlyFallback(foundDate, targetDate)) {
           const late1m = await fetch1mCandles(targetDate);
-          if (late1m?.ok && late1m.data?.open?.length) {
+          if (late1m?.ok && Array.isArray(late1m.data?.open) && late1m.data.open.length > 0) {
             const tmsL = late1m.data.start_time || late1m.data.timestamp || late1m.data.t || late1m.data.time;
             for (let i = 0; i < late1m.data.open.length; i++) {
               const dtParsed = getISTDateTime(tmsL?.[i]);
@@ -1273,7 +1273,7 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
           rsiTimeline,
           priorRsiTail,
           post930OneMinCandles,
-          totalCandles: openCandles.length
+          totalCandles: openCandles.length > 0 ? openCandles.length : sessionCandles.length
         });
     } catch (err: any) {
       console.error('Error proxying Dhan API:', err);
@@ -1434,9 +1434,9 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
 
       if (apiData && Array.isArray(apiData.high) && apiData.high.length > 0) {
         const highs = apiData.high;
-        const lows = apiData.low;
-        const closes = apiData.close;
-        const opens = apiData.open;
+        const lows = Array.isArray(apiData.low) ? apiData.low : [];
+        const closes = Array.isArray(apiData.close) ? apiData.close : [];
+        const opens = Array.isArray(apiData.open) ? apiData.open : [];
         const times = apiData.start_time || apiData.timestamp || apiData.t || apiData.time || [];
 
         let maxHigh = -Infinity;
@@ -1461,8 +1461,8 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
           }
         }
 
-        const prevMonthClose = Number(closes[closes.length - 1]) || Number(opens[0]) || maxHigh;
-        const cmp = Number(closes[closes.length - 1]) || prevMonthClose;
+        const prevMonthClose = (closes.length > 0 ? Number(closes[closes.length - 1]) : 0) || (opens.length > 0 ? Number(opens[0]) : 0) || maxHigh;
+        const cmp = (closes.length > 0 ? Number(closes[closes.length - 1]) : 0) || prevMonthClose;
 
         return res.json({
           success: true,
@@ -1601,9 +1601,9 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
             sampleFirst15m = {
               date: p.dateStr,
               open: Math.round(Number(intraData.open[i]) * 100) / 100,
-              high: Math.round(Number(intraData.high[i]) * 100) / 100,
-              low: Math.round(Number(intraData.low[i]) * 100) / 100,
-              close: Math.round(Number(intraData.close[i]) * 100) / 100,
+              high: Math.round(Number(intraData.high?.[i] ?? intraData.open[i]) * 100) / 100,
+              low: Math.round(Number(intraData.low?.[i] ?? intraData.open[i]) * 100) / 100,
+              close: Math.round(Number(intraData.close?.[i] ?? intraData.open[i]) * 100) / 100,
             };
             break;
           }
@@ -2271,9 +2271,9 @@ Return ONLY a JSON array of objects with this schema:
             
             candles.push({
               open: Number(data.open[i]) || 0,
-              high: Number(data.high[i]) || 0,
-              low: Number(data.low[i]) || 0,
-              close: Number(data.close[i]) || 0,
+              high: Number(data.high?.[i]) || 0,
+              low: Number(data.low?.[i]) || 0,
+              close: Number(data.close?.[i]) || 0,
               volume: Number(data.volume?.[i] || 10000),
               totalMins: totalM,
               timeStr: `${dh}:${dm} ${ampm}`
@@ -2438,8 +2438,8 @@ Return ONLY a JSON array of objects with this schema:
           const chartData = await chartResp.json().catch(() => null);
           if (chartResp.ok && chartData && Array.isArray(chartData.open) && chartData.open.length > 0) {
             for (let i = 0; i < chartData.open.length; i++) {
-              const spot = chartData.close[i] || chartData.open[i] || 24000;
-              const timeEpoch = chartData.start_Time ? chartData.start_Time[i] : null;
+              const spot = chartData.close?.[i] || chartData.open?.[i] || 24000;
+              const timeEpoch = Array.isArray(chartData.start_Time) ? chartData.start_Time[i] : null;
               const timeStr = timeEpoch ? new Date(timeEpoch * 1000).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true }) : `09:${String(15 + i * 5).padStart(2,'0')} AM`;
               
               const atm = Math.round(spot / 50) * 50;

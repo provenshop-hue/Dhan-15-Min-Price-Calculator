@@ -134,11 +134,16 @@ export interface StockCalculated {
   superOrbLowRsi?: number;
   superOrbLowS1Level?: number;
   superOrbLowS1Status?: string;
+  superOrbLowAboveS1Pct?: number;
+  superOrbLowSupertrendLine?: number;
   superOrbLowBbLower?: number;
   superOrbLowOpeningOpen?: number;
   superOrbLowOpeningHigh?: number;
   superOrbLowOpeningLow?: number;
   superOrbLowOpeningClose?: number;
+  hasNiftyOrbBreak?: boolean;
+  niftyOrbDirection?: 'BULLISH' | 'BEARISH' | null;
+  niftyOrbBreakTime?: string;
   extremeOrbRocketStatus?: 'EXTREME BULLISH' | 'EXTREME BEARISH' | 'NO TRADE';
   extremeOrbRocketDetails?: {
     bodyPct: number;
