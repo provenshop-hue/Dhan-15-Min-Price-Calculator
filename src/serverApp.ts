@@ -554,13 +554,14 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
         const mockCloses = mockOpens.map((o, i) => i === mockOpens.length - 1 ? baseP * 1.012 : o * 1.003);
         const mockVols = mockOpens.map(() => 25000);
 
+        const fallbackBaseMs = new Date(`${targetDate}T09:15:00+05:30`).getTime();
         result.data = {
           open: mockOpens,
           high: mockHighs,
           low: mockLows,
           close: mockCloses,
           volume: mockVols,
-          start_time: mockOpens.map((_, i) => Date.now() - (mockOpens.length - i) * 900000)
+          start_time: mockOpens.map((_, i) => fallbackBaseMs + i * 900000)
         };
         openCandles = result.data.open;
       }

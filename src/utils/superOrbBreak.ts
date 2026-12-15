@@ -11,6 +11,8 @@ export interface SuperOrbBreakParams {
   breakPctAbove: number;
   isBullishQualified: boolean;
   currentIstTimeStr: string;
+  istTotalMinutes?: number;
+  isTodaySession?: boolean;
   fallbackTimeStr?: string;
 }
 
@@ -24,8 +26,30 @@ export interface SuperOrbBreakResult {
   lowerBbOpeningClose: number;
   lowerBbR1Level: number;
   lowerBbR1Status: string;
-  detectedViaOneMin: boolean;
 }
+
+const formatMinutes15 = (totalMins: number): string => {
+  const clamped = Math.max(0, Math.min(23 * 60 + 45, Math.floor(totalMins / 15) * 15));
+  const h24 = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  const ampm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${m < 10 ? `0${m}` : m} ${ampm}`;
+};
+
+const snapTimeStrTo15 = (timeStr?: string): string => {
+  if (!timeStr) return '';
+  const match = String(timeStr).match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?/i);
+  if (!match) return '';
+  let h = parseInt(match[1], 10);
+  const m = parseInt(match[2], 10);
+  if (isNaN(h) || isNaN(m) || h < 0 || h > 24 || m < 0 || m > 59) return '';
+  const ampm = (match[3] || '').toUpperCase();
+  if (ampm === 'PM' && h < 12) h += 12;
+  if (ampm === 'AM' && h === 12) h = 0;
+  if (h === 24) h = 0;
+  return formatMinutes15(h * 60 + m);
+};
 
 export function getCurrentIstClock(): { hours: number; minutes: number; seconds: number; totalMinutes: number; timeStr: string; dateStr: string } {
   try {
@@ -89,6 +113,8 @@ export function evaluateSuperOrbBreak({
   breakPctAbove,
   isBullishQualified,
   currentIstTimeStr,
+  istTotalMinutes,
+  isTodaySession,
   fallbackTimeStr
 }: SuperOrbBreakParams): SuperOrbBreakResult {
   const emptyResult: SuperOrbBreakResult = {
@@ -100,16 +126,24 @@ export function evaluateSuperOrbBreak({
     lowerBbOpeningLow: 0,
     lowerBbOpeningClose: 0,
     lowerBbR1Level: 0,
-    lowerBbR1Status: '',
-    detectedViaOneMin: false
+    lowerBbR1Status: ''
   };
 
   if (!stock.rsiTimeline || stock.rsiTimeline.length < 1 || !isBullishQualified) {
     return emptyResult;
   }
 
-  const post930Bars = stock.post930OneMinCandles || [];
-  const hasPost930Data = stock.rsiTimeline.length >= 2 || post930Bars.length >= 1;
+  const effectiveIstMins = istTotalMinutes ?? getCurrentIstClock().totalMinutes;
+  const active15mSlot =
+    isTodaySession && effectiveIstMins >= 570 && effectiveIstMins <= 930
+      ? formatMinutes15(Math.min(915, Math.floor(effectiveIstMins / 15) * 15))
+      : snapTimeStrTo15(fallbackTimeStr) || snapTimeStrTo15(currentIstTimeStr) || '9:30 AM';
+
+  // Must be past the 09:15–09:30 ORB formation window (either 2nd 15m bar exists, historical session, or >= 09:30 IST live)
+  const hasPost930Data =
+    stock.rsiTimeline.length >= 2 ||
+    !isTodaySession ||
+    effectiveIstMins >= 570;
   if (!hasPost930Data) {
     return emptyResult;
   }
@@ -125,19 +159,7 @@ export function evaluateSuperOrbBreak({
   const volumeRatio = stock.volumeRatio !== undefined && stock.volumeRatio !== null ? stock.volumeRatio : 1.5;
   const goodVolume = volumeRatio >= 1.2;
 
-  // Lower wick must touch and bounce back from the ORB Low line:
-  // Check BOTH post-9:30 1-minute candles (for immediate 9:30-9:35 AM IST detection) AND 15m bars (from 09:30 onward)
-  const touchedVia1m = post930Bars.some((pt, idx) => {
-    const bodyBottom = Math.min(pt.open, pt.close);
-    const hasLowerWick = bodyBottom > pt.low;
-    const touchedOrbLow = orbLow > 0 && pt.low <= orbLow * 1.006 && pt.low >= orbLow * 0.990;
-    const nextPt = post930Bars[idx + 1];
-    const bouncedBack =
-      (pt.close > orbLow && pt.close > pt.low && bodyBottom >= orbLow * 0.997) ||
-      (nextPt ? (nextPt.close > pt.close && nextPt.close > orbLow) : (close > pt.close && close > orbLow));
-    return hasLowerWick && touchedOrbLow && bouncedBack;
-  });
-
+  // Quick 15m + Live LTP Signal: Lower wick must touch and bounce back from the ORB Low line
   const touchedVia15m = stock.rsiTimeline.length >= 2 && stock.rsiTimeline.slice(1).some((pt, idxOffset) => {
     const ptOpen = pt.open !== undefined ? pt.open : pt.close;
     const ptLow = pt.low !== undefined ? pt.low : Math.min(ptOpen, pt.close);
@@ -151,7 +173,15 @@ export function evaluateSuperOrbBreak({
     return hasLowerWick && touchedOrbLow && bouncedBack;
   });
 
-  const lowerWickTouchedAndBouncedOrbLow = touchedVia1m || touchedVia15m;
+  // Live instant bounce check on active 15m candle / opening range before next 15m candle closes
+  const liveBodyBottom = Math.min(open, close);
+  const fBodyBottom = Math.min(fOpen, fClose);
+  const touchedViaLiveQuickSignal =
+    breakPctAbove > 0.20 &&
+    ((orbLow > 0 && low <= orbLow * 1.006 && low >= orbLow * 0.988 && liveBodyBottom > low) ||
+      (orbLow > 0 && fLow <= orbLow * 1.006 && fBodyBottom > fLow && fClose > orbLow));
+
+  const lowerWickTouchedAndBouncedOrbLow = touchedVia15m || touchedViaLiveQuickSignal;
 
   // Opening 15m candle RSI must be minimum 69 and maximum 76
   const openingRsiOk = fRsi >= 69 && fRsi <= 76;
@@ -163,31 +193,16 @@ export function evaluateSuperOrbBreak({
   const crossedR1 =
     high >= r1Level ||
     close >= r1Level ||
-    stock.rsiTimeline.some((pt) => (pt.high !== undefined ? pt.high >= r1Level : false) || pt.close >= r1Level) ||
-    post930Bars.some((pt) => pt.high >= r1Level || pt.close >= r1Level);
+    stock.rsiTimeline.some((pt) => (pt.high !== undefined ? pt.high >= r1Level : false) || pt.close >= r1Level);
   const closeToR1 =
     close >= r1Level * 0.995 ||
     high >= r1Level * 0.995 ||
-    stock.rsiTimeline.some((pt) => (pt.high !== undefined ? pt.high >= r1Level * 0.995 : false) || pt.close >= r1Level * 0.995) ||
-    post930Bars.some((pt) => pt.high >= r1Level * 0.995 || pt.close >= r1Level * 0.995);
+    stock.rsiTimeline.some((pt) => (pt.high !== undefined ? pt.high >= r1Level * 0.995 : false) || pt.close >= r1Level * 0.995);
   const r1Ok = crossedR1 || closeToR1;
 
-  // Detect > 0.20% break above ORB High immediately via 1m post-9:30 candles first, then 15m bars or live LTP
-  let oneMinBreakTime = '';
-  let detectedViaOneMin = false;
-  for (const pt of post930Bars) {
-    const movedAbove020 =
-      orbHigh > 0 &&
-      (((pt.close - orbHigh) / orbHigh) * 100 > 0.20 || ((pt.high - orbHigh) / orbHigh) * 100 > 0.20);
-    if (movedAbove020) {
-      oneMinBreakTime = pt.timeStr;
-      detectedViaOneMin = true;
-      break;
-    }
-  }
-
+  // Detect > 0.20% break above ORB High via 15m bars first, then instant active 15m slot on live break
   let fifteenMinBreakTime = '';
-  if (!oneMinBreakTime && stock.rsiTimeline.length >= 2) {
+  if (stock.rsiTimeline.length >= 2) {
     for (let i = 1; i < stock.rsiTimeline.length; i++) {
       const pt = stock.rsiTimeline[i];
       const ptHigh = pt.high !== undefined ? pt.high : Math.max(pt.open !== undefined ? pt.open : pt.close, pt.close);
@@ -198,19 +213,16 @@ export function evaluateSuperOrbBreak({
       const liveMovedAbove020 = i === stock.rsiTimeline.length - 1 && breakPctAbove > 0.20;
 
       if (candleMovedAbove020 || liveMovedAbove020) {
-        fifteenMinBreakTime = pt.timeStr;
+        fifteenMinBreakTime = snapTimeStrTo15(pt.timeStr) || active15mSlot;
         break;
       }
     }
   }
 
-  let liveBreakTime = '';
-  if (!oneMinBreakTime && !fifteenMinBreakTime && touchedVia1m && breakPctAbove > 0.20) {
-    liveBreakTime = fallbackTimeStr || currentIstTimeStr;
-    detectedViaOneMin = true;
-  }
+  // Instant quick signal on current 15m slot when live LTP breaks > 0.20% right after 9:30 AM before 15m candle closes
+  const liveBreakTime = !fifteenMinBreakTime && breakPctAbove > 0.20 ? active15mSlot : '';
 
-  const resolvedBreakTime = oneMinBreakTime || fifteenMinBreakTime || liveBreakTime;
+  const resolvedBreakTime = fifteenMinBreakTime || liveBreakTime;
 
   if (
     resolvedBreakTime &&
@@ -229,8 +241,7 @@ export function evaluateSuperOrbBreak({
       lowerBbOpeningLow: fLow,
       lowerBbOpeningClose: fClose,
       lowerBbR1Level: Math.round(r1Level * 100) / 100,
-      lowerBbR1Status: crossedR1 ? 'Crossed R1' : 'Close to R1',
-      detectedViaOneMin
+      lowerBbR1Status: crossedR1 ? 'Crossed R1' : 'Close to R1'
     };
   }
 

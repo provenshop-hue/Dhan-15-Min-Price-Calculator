@@ -1153,7 +1153,7 @@ export default function App() {
     setNotification({
       type: 'success',
       message: modeLabel === 'BURST_930'
-        ? '⚡ 9:30–9:35 AM Super ORB sweep complete! Live 1m & 15m data updated.'
+        ? '⚡ 9:30–9:35 AM Super ORB sweep complete! Quick 15m & live marketfeed signals updated.'
         : 'Completed fetching 15-minute candles for all stocks from Dhan API!'
     });
   };
@@ -1326,7 +1326,7 @@ export default function App() {
             handleFetchAllRef.current();
             setNotification({
               type: 'info',
-              message: '🚀 9:30 AM IST Super ORB Burst started! Auto-fetching 1m & 15m data repeatedly until 9:35 AM...'
+              message: '🚀 9:30 AM IST Super ORB Burst started! Auto-fetching 15m & live price signals until 9:35 AM...'
             });
           }
         }, 0);
@@ -1350,7 +1350,7 @@ export default function App() {
               setNotification({
                 type: 'info',
                 message: modeLabel === 'BURST_930'
-                  ? '⚡ 9:30–9:35 IST Auto-Refresh: Updating Super ORB 1m & 15m signals...'
+                  ? '⚡ 9:30–9:35 IST Auto-Refresh: Updating Super ORB 15m & live quick signals...'
                   : modeLabel === 'POST_930_1M' || modeLabel === 'POST_930_2M'
                   ? `⚡ Post-9:30 Auto-Fetch triggered (${intervalSeconds}s cadence)!`
                   : `⏱️ Auto-Fetch triggered (${autoFetchIntervalMinutes}m interval)! Updating 15m candles...`

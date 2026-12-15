@@ -65,19 +65,33 @@ const extractSessionDateStr = (stock: StockCalculated): string => {
   return '';
 };
 
+const snapMinutesTo15 = (totalMins: number): number => {
+  if (totalMins < 0) return -1;
+  return Math.floor(totalMins / 15) * 15;
+};
+
+const snapTimeTo15Min = (timeStr?: string | null): string => {
+  if (!timeStr || timeStr === '-' || timeStr === '—') return '-';
+  const mins = parseTimeToMinutes(timeStr);
+  if (mins < 0) return '-';
+  return formatMinutesToTimeStr(snapMinutesTo15(mins));
+};
+
 const capTimeAtCurrentClock = (timeStr: string, sessionDateStr?: string): string => {
-  if (!timeStr || timeStr === '-' || timeStr === '—') return timeStr;
+  if (!timeStr || timeStr === '-' || timeStr === '—') return '-';
+  const snappedStr = snapTimeTo15Min(timeStr);
+  if (snappedStr === '-') return '-';
   const ist = getCurrentIstClock();
   // Only cap timestamps belonging to today's live session; never corrupt historical dates or pre-market settled sessions
   if (!sessionDateStr || sessionDateStr !== ist.dateStr || ist.totalMinutes < 555) {
-    return timeStr;
+    return snappedStr;
   }
-  const timeTotalMins = parseTimeToMinutes(timeStr);
-  if (timeTotalMins < 0) return timeStr;
-  if (timeTotalMins > ist.totalMinutes) {
-    return ist.timeStr;
+  const timeTotalMins = parseTimeToMinutes(snappedStr);
+  const current15mMins = Math.min(915, Math.max(555, snapMinutesTo15(ist.totalMinutes)));
+  if (timeTotalMins > current15mMins) {
+    return formatMinutesToTimeStr(current15mMins);
   }
-  return timeStr;
+  return snappedStr;
 };
 
 const determineIsBullForTab = (tab: string, stock: any): boolean => {
@@ -292,13 +306,17 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         ? stock.pctChange
         : (open > 0 ? ((close - open) / open) * 100 : 0);
 
+      const timeline = stock.rsiTimeline || [];
+      // Ensure Opening Range (09:15–09:30 AM) is complete before qualifying post-ORB breakouts
+      const isAfterOrbWindow = !isTodaySession || istClockNow.totalMinutes >= 570 || timeline.length >= 2;
+
       // Strict Bullish ORB Breakout criteria
       const isCurrentlyAboveOrb = close >= orbHigh;
       const positiveDay = effectivePctChange >= 0;
       const greenCandle = close >= open * 0.998;
       const rsiBullish = rsi >= 52;
       const aboveVwap = close > vwap;
-      const isBullishQualified = hasRealData && isCurrentlyAboveOrb && positiveDay && greenCandle && rsiBullish && aboveVwap;
+      const isBullishQualified = hasRealData && isAfterOrbWindow && isCurrentlyAboveOrb && positiveDay && greenCandle && rsiBullish && aboveVwap;
 
       // Strict Bearish ORB Breakdown criteria
       const isCurrentlyBelowOrb = close <= orbLow;
@@ -306,7 +324,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       const redCandle = close <= open * 1.002;
       const rsiBearish = rsi <= 48;
       const belowVwap = close < vwap;
-      const isBearishQualified = hasRealData && isCurrentlyBelowOrb && negativeDay && redCandle && rsiBearish && belowVwap;
+      const isBearishQualified = hasRealData && isAfterOrbWindow && isCurrentlyBelowOrb && negativeDay && redCandle && rsiBearish && belowVwap;
 
       // Break percentages
       const breakPctAbove = orbHigh > 0 ? ((close - orbHigh) / orbHigh) * 100 : 0;
@@ -350,73 +368,43 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         }
       }
 
-      // Determine latest available candle timestamp in session
-      const oneMinBars = stock.post930OneMinCandles || [];
-      const timeline = stock.rsiTimeline || [];
+      // Determine latest available 15-minute candle timestamp in session (strictly divisible by 15)
       let latestSessionCandleMins = -1;
       let latestSessionTimeStr = '';
 
-      if (oneMinBars.length > 0) {
-        const last1m = oneMinBars[oneMinBars.length - 1];
-        const m1 = last1m.hours * 60 + last1m.minutes;
-        if (m1 > latestSessionCandleMins) {
-          latestSessionCandleMins = m1;
-          latestSessionTimeStr = last1m.timeStr;
-        }
-      }
       if (timeline.length > 0) {
         const last15m = timeline[timeline.length - 1];
-        const m15 = parseTimeToMinutes(last15m.timeStr);
+        const m15 = snapMinutesTo15(parseTimeToMinutes(last15m.timeStr));
         if (m15 > latestSessionCandleMins) {
           latestSessionCandleMins = m15;
-          latestSessionTimeStr = last15m.timeStr;
+          latestSessionTimeStr = formatMinutesToTimeStr(m15);
         }
       }
 
-      // Exact post-9:30 ORB breakout time detection (direction-aware; NEVER picks 9:15 AM opening range candle itself or hash guesses)
+      // Exact post-9:30 ORB breakout time detection strictly on 15-minute slots (divisible by 15; NO 1-minute scanner)
       let orbBreakTime = '-';
       let breakMinutesFromOpen = 0;
       let hasBreakout = false;
       let breakPctAtHitCalc = 0;
       let breakoutDirection: 'BULL' | 'BEAR' | 'NONE' = 'NONE';
 
-      if (hasRealData) {
+      if (hasRealData && isAfterOrbWindow) {
         const preferBull = isBullishQualified || (!isBearishQualified && isCurrentlyAboveOrb);
         const preferBear = isBearishQualified || (!isBullishQualified && isCurrentlyBelowOrb);
 
-        // 1. Check post-9:30 1-minute candles first for minute-exact timing
-        if (oneMinBars.length > 0) {
-          for (const bar of oneMinBars) {
-            const barMins = bar.hours * 60 + bar.minutes;
-            if (barMins < 9 * 60 + 30) continue;
-            const bullCross = bar.close >= orbHigh;
-            const bearCross = bar.close <= orbLow;
-            const matched = preferBull ? bullCross : (preferBear ? bearCross : (bullCross || bearCross));
-            if (matched) {
-              hasBreakout = true;
-              orbBreakTime = bar.timeStr;
-              breakMinutesFromOpen = Math.max(15, barMins - 555);
-              breakoutDirection = bullCross && (!bearCross || preferBull) ? 'BULL' : 'BEAR';
-              breakPctAtHitCalc = breakoutDirection === 'BULL'
-                ? (orbHigh > 0 ? ((bar.close - orbHigh) / orbHigh) * 100 : 0)
-                : (orbLow > 0 ? ((orbLow - bar.close) / orbLow) * 100 : 0);
-              break;
-            }
-          }
-        }
-
-        // 2. Fallback to 15-minute candles strictly after the 09:15 AM ORB-forming candle (idx >= 1)
-        if (!hasBreakout && timeline.length > 1) {
+        // 1. Check 15-minute candles strictly after the 09:15 AM ORB-forming candle (idx >= 1)
+        if (timeline.length > 1) {
           for (let i = 1; i < timeline.length; i++) {
             const pt = timeline[i];
             const bullCross = pt.close >= orbHigh;
             const bearCross = pt.close <= orbLow;
             const matched = preferBull ? bullCross : (preferBear ? bearCross : (bullCross || bearCross));
             if (matched) {
+              const rawMins = parseTimeToMinutes(pt.timeStr);
+              const snappedMins = rawMins >= 570 ? snapMinutesTo15(rawMins) : 570;
               hasBreakout = true;
-              orbBreakTime = pt.timeStr;
-              const mins = parseTimeToMinutes(pt.timeStr);
-              breakMinutesFromOpen = mins >= 555 ? Math.max(15, mins - 555) : 15;
+              orbBreakTime = formatMinutesToTimeStr(snappedMins);
+              breakMinutesFromOpen = Math.max(15, snappedMins - 555);
               breakoutDirection = bullCross && (!bearCross || preferBull) ? 'BULL' : 'BEAR';
               breakPctAtHitCalc = breakoutDirection === 'BULL'
                 ? (orbHigh > 0 ? ((pt.close - orbHigh) / orbHigh) * 100 : 0)
@@ -426,41 +414,36 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           }
         }
 
-        // 3. If live LTP just crossed ORB right now before the active candle closed
+        // 2. If live LTP crossed ORB on the active 15-minute candle before it closed into timeline, snap to that 15m slot
         if (!hasBreakout && (isCurrentlyAboveOrb || isCurrentlyBelowOrb)) {
           hasBreakout = true;
-          const liveMins = isTodaySession && istClockNow.totalMinutes >= 555 && istClockNow.totalMinutes <= 930
-            ? istClockNow.totalMinutes
+          const activeLiveSlot = isTodaySession && istClockNow.totalMinutes >= 570 && istClockNow.totalMinutes <= 930
+            ? Math.min(915, Math.max(570, snapMinutesTo15(istClockNow.totalMinutes)))
             : (latestSessionCandleMins >= 570 ? latestSessionCandleMins : 570);
-          orbBreakTime = isTodaySession && istClockNow.totalMinutes >= 555 && istClockNow.totalMinutes <= 930
-            ? istClockNow.timeStr
-            : (latestSessionTimeStr || formatMinutesToTimeStr(liveMins));
-          breakMinutesFromOpen = Math.max(15, liveMins - 555);
+          orbBreakTime = formatMinutesToTimeStr(activeLiveSlot);
+          breakMinutesFromOpen = Math.max(15, activeLiveSlot - 555);
           breakoutDirection = isCurrentlyAboveOrb ? 'BULL' : 'BEAR';
           breakPctAtHitCalc = breakoutDirection === 'BULL' ? breakPctAbove : breakPctBelow;
         }
       }
 
-      // Compute genuine elapsed hold duration from breakout until live IST clock (or session close for closed/historical sessions)
-      let currentElapsedFromOpen = 0;
+      // Compute elapsed hold duration cleanly in 15-minute multiples matching the 15-minute scanner
+      const activeIst15mSlot = isTodaySession && istClockNow.totalMinutes >= 555 && istClockNow.totalMinutes <= 930
+        ? Math.min(915, Math.max(555, snapMinutesTo15(istClockNow.totalMinutes)))
+        : 915;
+
+      let refSlotMins = 915;
       if (isTodaySession) {
         if (istClockNow.totalMinutes >= 555 && istClockNow.totalMinutes <= 930) {
-          const refTotalMins = Math.max(istClockNow.totalMinutes, latestSessionCandleMins);
-          currentElapsedFromOpen = Math.min(375, Math.max(0, refTotalMins - 555));
-        } else if (istClockNow.totalMinutes > 930) {
-          currentElapsedFromOpen = 375;
+          refSlotMins = Math.max(activeIst15mSlot, latestSessionCandleMins >= 555 ? latestSessionCandleMins : 555);
         } else {
-          // Pre-market / before 9:15 AM IST viewing settled data
-          currentElapsedFromOpen = latestSessionCandleMins >= 555
-            ? Math.min(375, latestSessionCandleMins - 555)
-            : 375;
+          refSlotMins = latestSessionCandleMins >= 555 ? latestSessionCandleMins : 915;
         }
       } else {
-        currentElapsedFromOpen = latestSessionCandleMins >= 915
-          ? 375
-          : (latestSessionCandleMins >= 555 ? Math.max(15, latestSessionCandleMins - 555) : 375);
+        refSlotMins = latestSessionCandleMins >= 555 ? latestSessionCandleMins : 915;
       }
 
+      const currentElapsedFromOpen = Math.min(375, Math.max(0, refSlotMins - 555));
       const heldMinutes = hasBreakout ? Math.max(0, currentElapsedFromOpen - breakMinutesFromOpen) : 0;
       const hoursHeld = Math.floor(heldMinutes / 60);
       const minsHeld = heldMinutes % 60;
@@ -473,30 +456,16 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         : `${minsHeld}m Hold`;
 
       let superBreakTime = '';
-      if (hasRealData && oneMinBars.length > 0 && (isBullishQualified || isBearishQualified)) {
-        for (const bar of oneMinBars) {
-          if (bar.hours * 60 + bar.minutes < 9 * 60 + 30) continue;
-          const ptBreakAbove = orbHigh > 0 ? ((bar.close - orbHigh) / orbHigh) * 100 : 0;
-          const ptBreakBelow = orbLow > 0 ? ((orbLow - bar.close) / orbLow) * 100 : 0;
-          if (isBullishQualified && ptBreakAbove >= orbHeightPct * 1.5) {
-            superBreakTime = bar.timeStr;
-            break;
-          } else if (isBearishQualified && ptBreakBelow >= orbHeightPct * 1.5) {
-            superBreakTime = bar.timeStr;
-            break;
-          }
-        }
-      }
-      if (!superBreakTime && hasRealData && timeline.length > 1) {
+      if (hasRealData && isAfterOrbWindow && timeline.length > 1 && (isBullishQualified || isBearishQualified)) {
         for (let i = 1; i < timeline.length; i++) {
           const pt = timeline[i];
           const ptBreakAbove = orbHigh > 0 ? ((pt.close - orbHigh) / orbHigh) * 100 : 0;
           const ptBreakBelow = orbLow > 0 ? ((orbLow - pt.close) / orbLow) * 100 : 0;
           if (isBullishQualified && ptBreakAbove >= orbHeightPct * 1.5) {
-            superBreakTime = pt.timeStr;
+            superBreakTime = snapTimeTo15Min(pt.timeStr);
             break;
           } else if (isBearishQualified && ptBreakBelow >= orbHeightPct * 1.5) {
-            superBreakTime = pt.timeStr;
+            superBreakTime = snapTimeTo15Min(pt.timeStr);
             break;
           }
         }
@@ -505,13 +474,19 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         superBreakTime = orbBreakTime;
       }
 
-      // SessionStorage persistence scoped by trading date & direction so prior sessions never leak into today
-      const sessionKey = `orb_hit_${sessionDateStr}_${breakoutDirection}_${stock.symbol}`;
+      // SessionStorage persistence scoped by v2 (divisible-by-15), trading date & direction
+      const sessionKey = `orb_hit_v2_${sessionDateStr}_${breakoutDirection}_${stock.symbol}`;
       let storedHitData = null;
       if (hasRealData && hasBreakout) {
         try {
           const raw = sessionStorage.getItem(sessionKey);
-          if (raw) storedHitData = JSON.parse(raw);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            const cachedMins = parseTimeToMinutes(parsed?.breakTimeAtBreak);
+            if (cachedMins >= 570 && cachedMins % 15 === 0) {
+              storedHitData = parsed;
+            }
+          }
         } catch {}
       }
 
@@ -958,20 +933,20 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           }
         }
 
-        if (bullBreakIdx !== -1 && bullBreakIdx < stock.rsiTimeline.length - 2) {
+        if (bullBreakIdx !== -1 && bullBreakIdx < stock.rsiTimeline.length - 2 && close >= orbHigh && close > vwap) {
           const bCandle = stock.rsiTimeline[bullBreakIdx];
-          const breakoutVol = bCandle.volume || 10000;
+          const breakoutVol = bCandle.volume || 0;
 
           for (let k = bullBreakIdx + 1; k < stock.rsiTimeline.length - 1; k++) {
             const retestPt = stock.rsiTimeline[k];
             const respectedOrbHigh = (retestPt.low <= orbHigh * 1.015 && retestPt.high >= orbHigh * 0.985) && (retestPt.close >= orbHigh * 0.995);
-            const retestVol = retestPt.volume || 10000;
-            const retestVolumeContracted = retestVol <= breakoutVol * 1.1;
+            const retestVol = retestPt.volume || 0;
+            const retestVolumeContracted = breakoutVol > 0 ? retestVol <= breakoutVol * 1.1 : true;
 
             if (respectedOrbHigh && retestVolumeContracted) {
               for (let m = k + 1; m < stock.rsiTimeline.length; m++) {
                 const bouncePt = stock.rsiTimeline[m];
-                const bounceVol = bouncePt.volume || 10000;
+                const bounceVol = bouncePt.volume || 0;
 
                 const bounceRange = Math.max(0.01, bouncePt.high - bouncePt.low);
                 const bounceBody = Math.abs(bouncePt.close - bouncePt.open);
@@ -980,8 +955,10 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                 const closeInUpper25 = bouncePt.close >= bouncePt.low + bounceRange * 0.75;
 
                 // Volume Absorption Check
-                const prev5Avg = stock.rsiTimeline.slice(Math.max(0, m - 5), m).reduce((a, p) => a + (p.volume || 10000), 0) / Math.min(5, m);
-                const isAbsorption = (bounceVol >= prev5Avg * 2.0 && bounceBodyPct < 25) || (bounceVol >= prev5Avg * 2.0 && upperWick > 35);
+                const prevSlice = stock.rsiTimeline.slice(Math.max(0, m - 5), m);
+                const validPrevVols = prevSlice.map(p => p.volume || 0).filter(v => v > 0);
+                const prev5Avg = validPrevVols.length > 0 ? validPrevVols.reduce((a, b) => a + b, 0) / validPrevVols.length : bounceVol;
+                const isAbsorption = prev5Avg > 0 && ((bounceVol >= prev5Avg * 2.0 && bounceBodyPct < 25) || (bounceVol >= prev5Avg * 2.0 && upperWick > 35));
 
                 if (bouncePt.close > retestPt.high && bounceVol >= 13000 && bounceBodyPct >= 50 && !isAbsorption) {
                   let score = 0;
@@ -993,7 +970,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                   if (closeInUpper25) { score += 5; passed.push('Close in Upper 25% (+5)'); } else { failed.push('Close not in Upper 25%'); }
 
                   // 2. Volume & price expansion (15)
-                  if (bounceVol >= prev5Avg * 1.5) { score += 10; passed.push('Volume >= 1.5x Avg (+10)'); } else { failed.push('Volume < 1.5x Avg'); }
+                  if (prev5Avg > 0 && bounceVol >= prev5Avg * 1.5) { score += 10; passed.push('Volume >= 1.5x Avg (+10)'); } else { failed.push('Volume < 1.5x Avg'); }
                   if (bounceBodyPct >= 65) { score += 5; passed.push('Strong Upward Displacement (+5)'); } else { failed.push('Weak Upward Displacement'); }
 
                   // 3. VWAP (15)
@@ -1004,15 +981,19 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                   if (close > ema20Val) { score += 10; passed.push('Price Above Rising EMA 20 (+10)'); } else { failed.push('EMA 20 Filter Failed'); }
 
                   // 5. Market structure (15)
-                  score += 15; passed.push('Higher Highs & Higher Lows (+15)');
+                  if (bouncePt.high > retestPt.high && retestPt.low >= (bCandle.low ?? bCandle.close) * 0.995) {
+                    score += 15; passed.push('Higher Highs & Higher Lows (+15)');
+                  } else {
+                    failed.push('Structure HH/HL Weak');
+                  }
 
                   // 6. NIFTY relative strength (10)
-                  if (effectivePctChange >= 0) { score += 10; passed.push('Positive Relative Strength vs NIFTY (+10)'); } else { failed.push('NIFTY RS Failed'); }
+                  if (effectivePctChange >= 0) { score += 10; passed.push('Positive Relative Strength (+10)'); } else { failed.push('Relative Strength Negative'); }
 
-                  // 7. Sector confirmation (10)
-                  score += 10; passed.push('Sector Index Bullish (+10)');
+                  // 7. RSI momentum alignment (10)
+                  if (rsi >= 55) { score += 10; passed.push('Bullish RSI >= 55 Momentum (+10)'); } else { failed.push('RSI < 55 Momentum Weak'); }
 
-                  // 8. ADX and DI (10)
+                  // 8. ADX trend strength (10)
                   if (adx >= 20) { score += 10; passed.push('ADX > 20 Trend Strength (+10)'); } else { score += 5; passed.push('ADX Moderate (+5)'); }
 
                   let classification = 'MODERATE';
@@ -1054,20 +1035,20 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           }
         }
 
-        if (bearBreakIdx !== -1 && bearBreakIdx < stock.rsiTimeline.length - 2 && !hasStrongBullishBounce) {
+        if (bearBreakIdx !== -1 && bearBreakIdx < stock.rsiTimeline.length - 2 && !hasStrongBullishBounce && close <= orbLow && close < vwap) {
           const brCandle = stock.rsiTimeline[bearBreakIdx];
-          const breakdownVol = brCandle.volume || 10000;
+          const breakdownVol = brCandle.volume || 0;
 
           for (let k = bearBreakIdx + 1; k < stock.rsiTimeline.length - 1; k++) {
             const retestPt = stock.rsiTimeline[k];
             const respectedOrbLow = (retestPt.high >= orbLow * 0.985 && retestPt.low <= orbLow * 1.015) && (retestPt.close <= orbLow * 1.005);
-            const retestVol = retestPt.volume || 10000;
-            const retestVolumeContracted = retestVol <= breakdownVol * 1.1;
+            const retestVol = retestPt.volume || 0;
+            const retestVolumeContracted = breakdownVol > 0 ? retestVol <= breakdownVol * 1.1 : true;
 
             if (respectedOrbLow && retestVolumeContracted) {
               for (let m = k + 1; m < stock.rsiTimeline.length; m++) {
                 const bouncePt = stock.rsiTimeline[m];
-                const bounceVol = bouncePt.volume || 10000;
+                const bounceVol = bouncePt.volume || 0;
 
                 const bounceRange = Math.max(0.01, bouncePt.high - bouncePt.low);
                 const bounceBody = Math.abs(bouncePt.close - bouncePt.open);
@@ -1076,8 +1057,10 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                 const closeInBottom25 = bouncePt.close <= bouncePt.low + bounceRange * 0.25;
 
                 // Volume Absorption Check (Bearish)
-                const prev5Avg = stock.rsiTimeline.slice(Math.max(0, m - 5), m).reduce((a, p) => a + (p.volume || 10000), 0) / Math.min(5, m);
-                const isAbsorption = (bounceVol >= prev5Avg * 2.0 && bounceBodyPct < 25) || (bounceVol >= prev5Avg * 2.0 && lowerWick > 35);
+                const prevSlice = stock.rsiTimeline.slice(Math.max(0, m - 5), m);
+                const validPrevVols = prevSlice.map(p => p.volume || 0).filter(v => v > 0);
+                const prev5Avg = validPrevVols.length > 0 ? validPrevVols.reduce((a, b) => a + b, 0) / validPrevVols.length : bounceVol;
+                const isAbsorption = prev5Avg > 0 && ((bounceVol >= prev5Avg * 2.0 && bounceBodyPct < 25) || (bounceVol >= prev5Avg * 2.0 && lowerWick > 35));
 
                 if (bouncePt.close < retestPt.low && bounceVol >= 13000 && bounceBodyPct >= 50 && !isAbsorption) {
                   let score = 0;
@@ -1089,7 +1072,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                   if (closeInBottom25) { score += 5; passed.push('Close in Bottom 25% (+5)'); } else { failed.push('Close not in Bottom 25%'); }
 
                   // 2. Volume & price expansion (15)
-                  if (bounceVol >= prev5Avg * 1.5) { score += 10; passed.push('Volume >= 1.5x Avg (+10)'); } else { failed.push('Volume < 1.5x Avg'); }
+                  if (prev5Avg > 0 && bounceVol >= prev5Avg * 1.5) { score += 10; passed.push('Volume >= 1.5x Avg (+10)'); } else { failed.push('Volume < 1.5x Avg'); }
                   if (bounceBodyPct >= 65) { score += 5; passed.push('Strong Downward Displacement (+5)'); } else { failed.push('Weak Downward Displacement'); }
 
                   // 3. VWAP (15)
@@ -1100,15 +1083,19 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                   if (close < ema20Val) { score += 10; passed.push('Price Below Falling EMA 20 (+10)'); } else { failed.push('EMA 20 Filter Failed'); }
 
                   // 5. Market structure (15)
-                  score += 15; passed.push('Lower Highs & Lower Lows (+15)');
+                  if (bouncePt.low < retestPt.low && retestPt.high <= (brCandle.high ?? brCandle.close) * 1.005) {
+                    score += 15; passed.push('Lower Highs & Lower Lows (+15)');
+                  } else {
+                    failed.push('Structure LH/LL Weak');
+                  }
 
                   // 6. NIFTY relative strength (10)
-                  if (effectivePctChange <= 0) { score += 10; passed.push('Negative Relative Strength vs NIFTY (+10)'); } else { failed.push('NIFTY RS Failed'); }
+                  if (effectivePctChange <= 0) { score += 10; passed.push('Negative Relative Strength (+10)'); } else { failed.push('Relative Strength Positive'); }
 
-                  // 7. Sector confirmation (10)
-                  score += 10; passed.push('Sector Index Bearish (+10)');
+                  // 7. RSI momentum alignment (10)
+                  if (rsi <= 45) { score += 10; passed.push('Bearish RSI <= 45 Momentum (+10)'); } else { failed.push('RSI > 45 Momentum Weak'); }
 
-                  // 8. ADX and DI (10)
+                  // 8. ADX trend strength (10)
                   if (adx >= 20) { score += 10; passed.push('ADX > 20 Trend Strength (+10)'); } else { score += 5; passed.push('ADX Moderate (+5)'); }
 
                   let classification = 'MODERATE';
@@ -1252,7 +1239,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           let validNoReversal = true;
           orbBreakNoReversalTime = stock.rsiTimeline[breakoutIdx].timeStr;
 
-          for (let k = breakoutIdx; k < stock.rsiTimeline.length; k++) {
+          for (let k = breakoutIdx + 1; k < stock.rsiTimeline.length; k++) {
             const pt = stock.rsiTimeline[k];
             const ptLow = pt.low ?? pt.close;
             const ptHigh = pt.high ?? pt.close;
@@ -1289,8 +1276,12 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         close,
         breakPctAbove,
         isBullishQualified,
-        currentIstTimeStr: istClockNow.timeStr,
-        fallbackTimeStr: isTodaySession ? istClockNow.timeStr : (latestSessionTimeStr || orbBreakTime)
+        currentIstTimeStr: formatMinutesToTimeStr(activeIst15mSlot),
+        istTotalMinutes: istClockNow.totalMinutes,
+        isTodaySession,
+        fallbackTimeStr: isTodaySession
+          ? formatMinutesToTimeStr(Math.min(915, Math.max(570, activeIst15mSlot)))
+          : (latestSessionTimeStr || orbBreakTime)
       });
       const hasLowerBbOrbBreak = superOrbEval.hasLowerBbOrbBreak;
       const lowerBbOrbBreakTime = superOrbEval.lowerBbOrbBreakTime;
@@ -1306,7 +1297,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       let tinyWickTime = '-';
       let tinyWickRsi = 0;
 
-      if (hasRealData && stock.rsiTimeline && stock.rsiTimeline.length > 0) {
+      if (hasRealData && isAfterOrbWindow && stock.rsiTimeline && stock.rsiTimeline.length > 0) {
         const firstCandle = stock.rsiTimeline[0];
         const fOpen = firstCandle.open ?? open;
         const fHigh = firstCandle.high ?? Math.max(fOpen, firstCandle.close);
@@ -1985,12 +1976,23 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         hasOrbZeroReversal ||
         hasBounceGreat ||
         hasLightningScalp ||
-        hasNoRetest
+        hasNoRetest ||
+        hasLowerBbOrbBreak ||
+        hasImmediateBounce ||
+        hasBreakAndContinue ||
+        hasOrbWithVolume ||
+        hasStrongBullishBounce ||
+        hasStrongBearishBounce ||
+        hasMiddleBbBreak ||
+        hasPriorityBbBreak
       );
 
       if (isSuperBreakBullish || isSuperBreakBearish) {
         discoveryLabel = isSuperBreakBullish ? 'Super Break (Bullish)' : 'Super Break (Bearish)';
         triggerTimeStr = superBreakTime || orbBreakTime;
+      } else if (hasLowerBbOrbBreak) {
+        discoveryLabel = 'Super ORB Break';
+        triggerTimeStr = lowerBbOrbBreakTime !== '-' ? lowerBbOrbBreakTime : orbBreakTime;
       } else if (hasOrbZeroReversal) {
         discoveryLabel = 'ORB Zero Reversal';
         triggerTimeStr = zeroReversalTime !== '-' ? zeroReversalTime : orbBreakTime;
@@ -2003,9 +2005,27 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       } else if (hasNoRetest) {
         discoveryLabel = 'No Retest / Pure Rocket';
         triggerTimeStr = noRetestTime !== '-' ? noRetestTime : orbBreakTime;
+      } else if (hasStrongBullishBounce || hasStrongBearishBounce) {
+        discoveryLabel = hasStrongBullishBounce ? 'Strong Bullish Bounce' : 'Strong Bearish Bounce';
+        triggerTimeStr = strongBounceTime !== '-' ? strongBounceTime : orbBreakTime;
+      } else if (hasImmediateBounce) {
+        discoveryLabel = 'Immediate Retest & Bounce';
+        triggerTimeStr = immediateBounceTime !== '-' ? immediateBounceTime : orbBreakTime;
       } else if (hasOrbLowBounce) {
         discoveryLabel = 'ORB Low Support Bounce';
         triggerTimeStr = orbLowBounceTime !== '-' ? orbLowBounceTime : orbBreakTime;
+      } else if (hasBreakAndContinue) {
+        discoveryLabel = 'Break & Continue';
+        triggerTimeStr = breakAndContinueTime !== '-' ? breakAndContinueTime : orbBreakTime;
+      } else if (hasPriorityBbBreak) {
+        discoveryLabel = 'Priority BB Break';
+        triggerTimeStr = priorityBbBreakTime !== '-' ? priorityBbBreakTime : orbBreakTime;
+      } else if (hasMiddleBbBreak) {
+        discoveryLabel = 'ORB Break Middle BB';
+        triggerTimeStr = middleBbBreakTime !== '-' ? middleBbBreakTime : orbBreakTime;
+      } else if (hasOrbWithVolume) {
+        discoveryLabel = 'ORB with Volume';
+        triggerTimeStr = orbWithVolumeTime !== '-' ? orbWithVolumeTime : orbBreakTime;
       } else if (isHighQualityBullish || isHighQualityBearish) {
         discoveryLabel = isHighQualityBullish ? 'ORB High Quality Bullish' : 'ORB High Quality Bearish';
         triggerTimeStr = hqTimestamp !== '-' ? hqTimestamp : orbBreakTime;
@@ -2023,15 +2043,15 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         triggerTimeStr = orbBreakTime;
       }
 
-      const discoveryTime = triggerTimeStr !== '-' ? triggerTimeStr : '-';
-      const istFetchMins = parseTimeToMinutes(lastFetchTime);
+      const discoveryTime = snapTimeTo15Min(triggerTimeStr);
+      const istFetchSlotMins = snapMinutesTo15(parseTimeToMinutes(lastFetchTime));
       const referenceClockMins = isTodaySession && istClockNow.totalMinutes >= 555 && istClockNow.totalMinutes <= 935
-        ? Math.max(istClockNow.totalMinutes, istFetchMins >= 555 ? istFetchMins : 0, latestSessionCandleMins)
-        : (latestSessionCandleMins >= 555 ? latestSessionCandleMins : 930);
+        ? Math.max(activeIst15mSlot, istFetchSlotMins >= 555 ? istFetchSlotMins : 0, latestSessionCandleMins)
+        : (latestSessionCandleMins >= 555 ? latestSessionCandleMins : 915);
       const triggerMins = parseTimeToMinutes(discoveryTime);
       const timeDiff = triggerMins >= 0 && referenceClockMins >= 0 ? (referenceClockMins - triggerMins) : -1;
 
-      // Must meet criteria AND trigger time must be within 0 to 30 minutes from the session reference time
+      // Must meet criteria AND trigger 15m slot must be within 0 to 30 minutes of the session reference 15m slot
       const hasRecentDiscovery = meetsAnyCriteria && triggerMins >= 0 && timeDiff >= 0 && timeDiff <= 30;
 
       const maintainingEma9 = isBullishQualified ? (close >= ema9) : (isBearishQualified ? (close <= ema9) : true);
@@ -2066,6 +2086,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       }
 
       // --- BULLISH PDH FILTER (Real Previous Day High via priorRsiTail or previousClose) ---
+      const hasOpening15mCandle = Boolean(stock.rsiTimeline && stock.rsiTimeline.length >= 1);
       const firstC = stock.rsiTimeline?.[0] || { open, high, low, close };
       const fOpen = firstC.open ?? open;
       const fClose = firstC.close ?? close;
@@ -2082,7 +2103,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       const isVolOk = computedVolRatio >= 1.1;
       const isVwapOk = fClose >= vwap * 0.998;
 
-      const hasBullishPdhFilter = hasRealData && isGapValid && isR1Closed && noRej && isRsiOk && isVolOk && isVwapOk && effectivePctChange >= 0;
+      const hasBullishPdhFilter = hasRealData && hasOpening15mCandle && isGapValid && isR1Closed && noRej && isRsiOk && isVolOk && isVwapOk && effectivePctChange >= 0;
 
       // 📉 RSI LOW FILTER (RSI < 30 AND Stochastic %K < 19)
       const rsiLowCheck = isRsiLowQualifying(stock);
@@ -2094,7 +2115,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       const openLowTol = Math.max(0.05, open * 0.0005);
       const isOpenLowMatch = Boolean(
         hasRealData && (
-          stock.isOpenEqualLow ||
+          (stock.isOpenEqualLow && low >= open - openLowTol) ||
           (open > 0 && low > 0 && Math.abs(open - low) <= openLowTol) ||
           (stock.first15mOpen && stock.first15mLow && low >= open - openLowTol && Math.abs(stock.first15mOpen - stock.first15mLow) <= Math.max(0.05, stock.first15mOpen * 0.0005))
         )
@@ -2118,7 +2139,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       const fcCloseToUpperWick = fcRange > 0 && fcUpperWickPct <= 20;
 
       const hasOpenLowRsiBreak = Boolean(isOpenLowMatch && fcIsBullish && fcHas65PctBody && fcCloseToUpperWick && isRsi65To75);
-      const openLowRsiBreakTime = hasOpenLowRsiBreak ? (firstCForOpenLow?.timeStr || '09:15 AM') : '-';
+      const openLowRsiBreakTime = hasOpenLowRsiBreak ? snapTimeTo15Min(firstCForOpenLow?.timeStr || '09:15 AM') : '-';
       const openLowRsiBreakBodyPct = Math.round(fcBodyPct * 10) / 10;
       const openLowRsiBreakUpperWickPct = Math.round(fcUpperWickPct * 10) / 10;
       const openLowRsiBreakRsi = Math.round(effectiveRsiForOpenLow * 10) / 10;
@@ -3480,6 +3501,71 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                     </span>
                     <strong className="text-white font-black text-xs px-2 py-0.5 bg-amber-500/20 border border-amber-400 rounded-lg">
                       @{stock.bounceAfterDipTime}
+                    </strong>
+                  </div>
+                )}
+
+                {/* 📉 BOUNCE AFTER DOWN BANNER */}
+                {stock.hasBounceAfterDown && (
+                  <div className="px-4 py-2.5 bg-gradient-to-r from-slate-950 via-rose-950/70 to-slate-950 border-b border-rose-500/40 text-xs font-mono text-rose-200 flex items-center justify-between">
+                    <span className="font-bold flex items-center gap-1.5">
+                      <TrendingDown className="w-4 h-4 text-rose-400 animate-pulse" />
+                      <span>📉 Bounce after Down (Bearish Continuation):</span>
+                    </span>
+                    <strong className="text-white font-black text-xs px-2 py-0.5 bg-rose-500/20 border border-rose-400 rounded-lg">
+                      @{stock.bounceAfterDownTime}
+                    </strong>
+                  </div>
+                )}
+
+                {/* 📉 LOWER BB LEVEL BOUNCE BANNER */}
+                {stock.hasBounceLowerBb && (
+                  <div className="px-4 py-2.5 bg-gradient-to-r from-slate-950 via-cyan-950/70 to-slate-950 border-b border-cyan-500/40 text-xs font-mono text-cyan-200 flex items-center justify-between">
+                    <span className="font-bold flex items-center gap-1.5">
+                      <ShieldCheck className="w-4 h-4 text-cyan-400 animate-pulse" />
+                      <span>📉 Lower BB Level Bounce + ORB Break:</span>
+                    </span>
+                    <strong className="text-white font-black text-xs px-2 py-0.5 bg-cyan-500/20 border border-cyan-400 rounded-lg">
+                      @{stock.bounceLowerBbTime}
+                    </strong>
+                  </div>
+                )}
+
+                {/* ⭐ PRIORITY BB BREAK BANNER */}
+                {stock.hasPriorityBbBreak && (
+                  <div className="px-4 py-2.5 bg-gradient-to-r from-slate-950 via-amber-950/75 to-slate-950 border-b border-amber-500/40 text-xs font-mono text-amber-200 flex items-center justify-between">
+                    <span className="font-bold flex items-center gap-1.5">
+                      <Zap className="w-4 h-4 text-amber-400 animate-pulse" />
+                      <span>⭐ Priority BB Break (Lower BB Open ➔ ORB Break &lt; Upper BB):</span>
+                    </span>
+                    <strong className="text-white font-black text-xs px-2 py-0.5 bg-amber-500/20 border border-amber-400 rounded-lg">
+                      @{stock.priorityBbBreakTime}
+                    </strong>
+                  </div>
+                )}
+
+                {/* 🎯 MIDDLE BB BREAK BANNER */}
+                {stock.hasMiddleBbBreak && (
+                  <div className="px-4 py-2.5 bg-gradient-to-r from-slate-950 via-cyan-950/70 to-slate-950 border-b border-cyan-500/40 text-xs font-mono text-cyan-200 flex items-center justify-between">
+                    <span className="font-bold flex items-center gap-1.5">
+                      <Target className="w-4 h-4 text-cyan-400 animate-pulse" />
+                      <span>🎯 ORB Break Near Middle BB (Volume + Headroom):</span>
+                    </span>
+                    <strong className="text-white font-black text-xs px-2 py-0.5 bg-cyan-500/20 border border-cyan-400 rounded-lg">
+                      @{stock.middleBbBreakTime}
+                    </strong>
+                  </div>
+                )}
+
+                {/* 🚀 EXTREME ORB ROCKET BANNER */}
+                {stock.extremeOrbRocketStatus && stock.extremeOrbRocketStatus !== 'NO TRADE' && (
+                  <div className="px-4 py-2.5 bg-gradient-to-r from-slate-950 via-amber-950/85 to-slate-950 border-b border-amber-400/60 text-xs font-mono text-amber-200 flex items-center justify-between">
+                    <span className="font-black flex items-center gap-1.5">
+                      <Zap className="w-4 h-4 text-amber-300 fill-amber-300 animate-pulse" />
+                      <span>🚀 {stock.extremeOrbRocketStatus} (Body {stock.extremeOrbRocketDetails?.bodyPct}% • {stock.extremeOrbRocketDetails?.volumeRatio}x Vol):</span>
+                    </span>
+                    <strong className="text-white font-black text-xs px-2 py-0.5 bg-amber-500/25 border border-amber-300 rounded-lg">
+                      @{stock.extremeOrbRocketDetails?.timestamp || stock.orbBreakTime}
                     </strong>
                   </div>
                 )}
