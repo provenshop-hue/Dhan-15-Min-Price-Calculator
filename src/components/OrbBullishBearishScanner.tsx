@@ -4,6 +4,7 @@ import { openDhanChart } from '../utils/dhanChartHelper';
 import { SectorDominanceBadgesBar } from './SectorDominanceBadgesBar';
 import { isRsiLowQualifying } from '../utils/gann';
 import { evaluateSuperOrbBreak, getCurrentIstClock } from '../utils/superOrbBreak';
+import { evaluateOrbLowSupportBounce } from '../utils/orbLowSupport';
 import { 
   Target, 
   TrendingUp, 
@@ -858,97 +859,29 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         }
       }
 
-      // 🛡️ ORB LOW / SUPPORT BOUNCE AFTER STRICT ORB BREAK (> orbHigh or < orbLow)
-      let hasOrbLowBounce = false;
-      let orbLowBounceTime = '-';
-      let orbBounceType = 'BULLISH_SUPPORT_BOUNCE';
-      let rallyExpansionPct = 0;
-      let bouncePowerScore = 0;
-      let orbLowBounceCrossedRetest = false;
-      let orbLowRetestTime = '-';
-      let orbLowRetestLevel = 0;
-      let orbLowBounceClose = 0;
-
-      if (isAfterOrbWindow && timeline.length > 2) {
-        let breakoutIdx = -1;
-        let isBullBreak = false;
-
-        for (let i = 1; i < timeline.length; i++) {
-          const pt = timeline[i];
-          if (pt.close > orbHigh) {
-            breakoutIdx = i;
-            isBullBreak = true;
-            break;
-          } else if (pt.close < orbLow) {
-            breakoutIdx = i;
-            isBullBreak = false;
-            break;
-          }
-        }
-
-        if (breakoutIdx !== -1 && breakoutIdx < timeline.length - 2) {
-          for (let i = breakoutIdx + 1; i <= Math.min(breakoutIdx + 5, timeline.length - 2); i++) {
-            const pt = timeline[i];
-            const ptOpen = pt.open ?? pt.close;
-            const ptHigh = pt.high ?? Math.max(ptOpen, pt.close);
-            const ptLow = pt.low ?? Math.min(ptOpen, pt.close);
-            
-            const testLine = isBullBreak ? orbLow : orbHigh;
-            const touchesOrbLine = (ptLow <= testLine * 1.012 && ptLow >= testLine * 0.985) || 
-                                   (ptHigh >= testLine * 0.988 && ptHigh <= testLine * 1.015) ||
-                                   (testLine > 0 && Math.abs(pt.close - testLine) / testLine <= 0.008);
-
-            if (touchesOrbLine) {
-              const nextPt = timeline[i + 1];
-              const validBounce = isBullBreak 
-                ? (nextPt.close > pt.close && nextPt.close >= testLine * 1.002) 
-                : (nextPt.close < pt.close && nextPt.close <= testLine * 0.998);
-
-              if (validBounce) {
-                let priceMovedInDirection = true;
-                const bounceHigh = Math.max(ptHigh, nextPt.high ?? nextPt.close);
-                const bounceLow = Math.min(ptLow, nextPt.low ?? nextPt.close);
-
-                for (let k = i + 2; k < timeline.length; k++) {
-                  const checkPt = timeline[k];
-                  if (isBullBreak && checkPt.close < bounceLow * 0.998) {
-                    priceMovedInDirection = false;
-                    break;
-                  }
-                  if (!isBullBreak && checkPt.close > bounceHigh * 1.002) {
-                    priceMovedInDirection = false;
-                    break;
-                  }
-                }
-
-                if (priceMovedInDirection) {
-                  const endPt = timeline[timeline.length - 1];
-                  const expansionPct = Math.round(((Math.abs(endPt.close - nextPt.close)) / nextPt.close) * 100 * 100) / 100;
-                  const retestHigh = ptHigh;
-                  const retestLow = ptLow;
-                  const crossedRetestCandle = isBullBreak
-                    ? nextPt.close > retestHigh
-                    : nextPt.close < retestLow;
-
-                  hasOrbLowBounce = true;
-                  orbLowBounceTime = snapTimeTo15Min(nextPt.timeStr);
-                  orbBounceType = isBullBreak ? 'BULLISH_SUPPORT_BOUNCE' : 'BEARISH_SUPPORT_BOUNCE';
-                  rallyExpansionPct = Math.max(0.5, expansionPct);
-                  orbLowBounceCrossedRetest = crossedRetestCandle;
-                  orbLowRetestTime = snapTimeTo15Min(pt.timeStr);
-                  orbLowRetestLevel = Math.round((isBullBreak ? retestHigh : retestLow) * 100) / 100;
-                  orbLowBounceClose = Math.round(nextPt.close * 100) / 100;
-                  bouncePowerScore = Math.min(
-                    100,
-                    Math.round((crossedRetestCandle ? 92 : 80) + rallyExpansionPct * 8)
-                  );
-                  break;
-                }
-              }
-            }
-          }
-        }
-      }
+      // 🛡️ ORB LOW SUPPORT BOUNCE (4-Condition Exact Engine: Post-First ORB Break -> 1-2 Retest Wick Rejection without Close Invalidation -> Great Volume Bounce -> Signal Time)
+      const orbLowSupportEval = evaluateOrbLowSupportBounce({
+        stock,
+        orbHigh,
+        orbLow,
+        close,
+        isAfterOrbWindow,
+        snapTimeTo15Min
+      });
+      const {
+        hasOrbLowBounce,
+        orbLowBounceTime,
+        orbBounceType,
+        rallyExpansionPct,
+        bouncePowerScore,
+        orbLowBounceCrossedRetest,
+        orbLowRetestTime,
+        orbLowRetestLevel,
+        orbLowBounceClose,
+        orbLowBounceVolRatio,
+        orbLowRetestCandlesCount,
+        orbLowTriggerReason
+      } = orbLowSupportEval;
 
       // Compute intraday EMA9 / EMA20 / EMA50 from priorRsiTail + rsiTimeline closes
       const priorClosesSeries = (stock.priorRsiTail || []).map(p => p.close).filter(c => c > 0);
@@ -2215,6 +2148,9 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         orbLowRetestTime: capTimeAtCurrentClock(orbLowRetestTime, sessionDateStr),
         orbLowRetestLevel,
         orbLowBounceClose,
+        orbLowBounceVolRatio,
+        orbLowRetestCandlesCount,
+        orbLowTriggerReason,
         hasBounceAndOneDirection,
         orbBounceType,
         rallyExpansionPct,
@@ -3687,10 +3623,20 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                           {stock.orbBounceType === 'BULLISH_SUPPORT_BOUNCE' ? '🟢 BULLISH SIGNAL: ORB Low Support Bounce' : '🔴 BEARISH SIGNAL: ORB Low Support Bounce'}
                         </span>
                       </span>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <strong className={`${stock.orbBounceType === 'BULLISH_SUPPORT_BOUNCE' ? 'text-emerald-300 bg-emerald-500/30 border-emerald-400' : 'text-rose-300 bg-rose-500/30 border-rose-400'} font-black border px-2.5 py-1 rounded-xl shadow`}>
                           {stock.orbBounceType === 'BULLISH_SUPPORT_BOUNCE' ? 'BULLISH SIGNAL 🟢' : 'BEARISH SIGNAL 🔴'}
                         </strong>
+                        {stock.orbLowRetestCandlesCount > 0 && (
+                          <span className="text-cyan-200 bg-cyan-950/60 border border-cyan-500/40 px-2 py-0.5 rounded-lg text-[10px]">
+                            {stock.orbLowRetestCandlesCount}-Candle Wick Retest
+                          </span>
+                        )}
+                        {stock.orbLowTriggerReason && (
+                          <span className="text-amber-200 bg-amber-950/60 border border-amber-500/40 px-2 py-0.5 rounded-lg text-[10px]">
+                            {stock.orbLowTriggerReason}
+                          </span>
+                        )}
                         <span className="text-slate-300 font-medium">Power: <strong className="text-amber-300">{stock.bouncePowerScore}/100</strong></span>
                         <span className="text-white font-black bg-slate-900/90 px-2 py-0.5 rounded-lg border border-slate-700">@{stock.orbLowBounceTime}</span>
                       </div>
