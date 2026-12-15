@@ -1,6 +1,7 @@
 import React from 'react';
 import { Key, Calculator, Download, Upload, RefreshCw, ShieldCheck, Calendar, Lock, Clock, PauseCircle, Zap, Moon, Target, Compass, Flame, Star, Sparkles, TrendingUp } from 'lucide-react';
 import { DhanApiCredentials } from '../types';
+import { getCurrentIstClock } from '../utils/superOrbBreak';
 
 interface HeaderProps {
   credentials: DhanApiCredentials;
@@ -479,13 +480,13 @@ export const Header: React.FC<HeaderProps> = ({
               <span className="text-slate-600 font-medium">Trading Date:</span>
               <input
                 type="date"
-                value={credentials.date || new Date().toISOString().split('T')[0]}
+                value={credentials.date || getCurrentIstClock().dateStr}
                 onChange={(e) => onDateChange(e.target.value)}
                 className="bg-transparent text-slate-900 font-bold outline-none cursor-pointer text-[11px]"
               />
               <button
                 type="button"
-                onClick={() => onDateChange(new Date().toISOString().split('T')[0])}
+                onClick={() => onDateChange(getCurrentIstClock().dateStr)}
                 className="text-[10px] font-bold text-blue-600 hover:text-blue-800 bg-blue-100/70 hover:bg-blue-100 px-1.5 py-0.2 rounded transition-colors"
               >
                 Today

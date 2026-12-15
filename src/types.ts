@@ -31,6 +31,8 @@ export interface StockCalculated {
   volumeSpike?: boolean | null;
   candleTimestamp?: string | null;
   previousClose?: number | null;
+  previousDayHigh?: number | null;
+  previousDayLow?: number | null;
 
   // Gann Calculated Values
   openCalc?: number | null; // ((sqrt(open) * 15) - 15) % 15

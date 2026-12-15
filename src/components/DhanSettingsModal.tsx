@@ -1,6 +1,32 @@
 import React, { useState } from 'react';
 import { X, Key, Calendar, ShieldCheck, CheckCircle2, AlertCircle, RefreshCw, ExternalLink } from 'lucide-react';
 import { DhanApiCredentials } from '../types';
+import { getCurrentIstClock } from '../utils/superOrbBreak';
+
+interface VerifyResultState {
+  success: boolean;
+  message: string;
+  fundLimitOk?: boolean;
+  dataApiConnected?: boolean;
+  intraday15mConnected?: boolean;
+  errorCode?: string | null;
+  sampleOhlc?: {
+    symbol?: string;
+    niftyLtp?: number | null;
+    open?: number;
+    high?: number;
+    low?: number;
+    lastPrice?: number;
+    previousClose?: number;
+    sampleFirst15m?: {
+      timeStr: string;
+      open: number;
+      high: number;
+      low: number;
+      close: number;
+    } | null;
+  } | null;
+}
 
 interface DhanSettingsModalProps {
   isOpen: boolean;
@@ -17,18 +43,18 @@ export const DhanSettingsModal: React.FC<DhanSettingsModalProps> = ({
 }) => {
   const [clientId, setClientId] = useState('1108346384');
   const [accessToken, setAccessToken] = useState(credentials.accessToken || '');
-  const [date, setDate] = useState(credentials.date || new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState(credentials.date || getCurrentIstClock().dateStr);
   const [segment, setSegment] = useState<'NSE_EQ' | 'NSE_FNO'>(credentials.segment || 'NSE_EQ');
   
   const [isVerifying, setIsVerifying] = useState(false);
-  const [verifyStatus, setVerifyStatus] = useState<{ success: boolean; message: string } | null>(null);
+  const [verifyStatus, setVerifyStatus] = useState<VerifyResultState | null>(null);
 
   // Sync state when modal opens
   React.useEffect(() => {
     if (isOpen) {
       setClientId('1108346384');
       setAccessToken(credentials.accessToken || '');
-      setDate(credentials.date || new Date().toISOString().split('T')[0]);
+      setDate(credentials.date || getCurrentIstClock().dateStr);
       setSegment(credentials.segment || 'NSE_EQ');
       setVerifyStatus(null);
     }
@@ -37,7 +63,7 @@ export const DhanSettingsModal: React.FC<DhanSettingsModalProps> = ({
   if (!isOpen) return null;
 
   const handleTestConnection = async () => {
-    if (!clientId || !accessToken) {
+    if (!clientId || !accessToken.trim()) {
       setVerifyStatus({
         success: false,
         message: 'Please enter both Client ID and Access Token first.'
@@ -52,19 +78,28 @@ export const DhanSettingsModal: React.FC<DhanSettingsModalProps> = ({
       const res = await fetch('/api/dhan/verify-credentials', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clientId, accessToken })
+        body: JSON.stringify({ clientId, accessToken: accessToken.trim() })
       });
 
       const data = await res.json();
       if (res.ok && data.success) {
         setVerifyStatus({
           success: true,
-          message: 'Dhan API credentials verified successfully!'
+          message: data.message || 'Dhan API & Data OHLC endpoints verified successfully!',
+          fundLimitOk: data.fundLimitOk,
+          dataApiConnected: data.dataApiConnected,
+          intraday15mConnected: data.intraday15mConnected,
+          errorCode: data.errorCode || null,
+          sampleOhlc: data.sampleOhlc || null
         });
       } else {
         setVerifyStatus({
           success: false,
-          message: data.error || 'Failed to authenticate with Dhan HQ API.'
+          message: data.error || 'Failed to authenticate with Dhan HQ API.',
+          fundLimitOk: data.fundLimitOk,
+          dataApiConnected: data.dataApiConnected,
+          intraday15mConnected: data.intraday15mConnected,
+          errorCode: data.errorCode || null
         });
       }
     } catch (err: any) {
@@ -179,7 +214,7 @@ export const DhanSettingsModal: React.FC<DhanSettingsModalProps> = ({
                 </label>
                 <button
                   type="button"
-                  onClick={() => setDate(new Date().toISOString().split('T')[0])}
+                  onClick={() => setDate(getCurrentIstClock().dateStr)}
                   className="text-[10px] font-bold text-blue-600 hover:text-blue-800 hover:underline px-1 py-0.5 rounded bg-blue-50 border border-blue-200/60"
                 >
                   Set Today
@@ -196,17 +231,48 @@ export const DhanSettingsModal: React.FC<DhanSettingsModalProps> = ({
 
           {/* Test Status Banner */}
           {verifyStatus && (
-            <div className={`p-3 rounded-xl border text-xs flex items-start space-x-2 ${
+            <div className={`p-3 rounded-xl border text-xs space-y-2 ${
               verifyStatus.success
-                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                : 'bg-rose-50 text-rose-800 border-rose-200'
+                ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                : 'bg-rose-50 text-rose-900 border-rose-200'
             }`}>
-              {verifyStatus.success ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-              ) : (
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-              )}
-              <span>{verifyStatus.message}</span>
+              <div className="flex items-start space-x-2">
+                {verifyStatus.success ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                )}
+                <div className="space-y-1 flex-1">
+                  <div className="font-bold">
+                    {verifyStatus.message}
+                    {verifyStatus.errorCode ? ` (${verifyStatus.errorCode})` : ''}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
+                    <span className={`px-2 py-0.5 rounded border ${verifyStatus.fundLimitOk ? 'bg-emerald-100 border-emerald-300 text-emerald-800' : 'bg-rose-100 border-rose-300 text-rose-800'}`}>
+                      Auth: {verifyStatus.fundLimitOk ? 'OK' : 'Failed'}
+                    </span>
+                    <span className={`px-2 py-0.5 rounded border ${verifyStatus.dataApiConnected ? 'bg-emerald-100 border-emerald-300 text-emerald-800' : 'bg-rose-100 border-rose-300 text-rose-800'}`}>
+                      OHLC Feed: {verifyStatus.dataApiConnected ? 'Verified' : 'Unavailable'}
+                    </span>
+                    <span className={`px-2 py-0.5 rounded border ${verifyStatus.intraday15mConnected ? 'bg-emerald-100 border-emerald-300 text-emerald-800' : 'bg-amber-100 border-amber-300 text-amber-800'}`}>
+                      15m Candles: {verifyStatus.intraday15mConnected ? 'Verified' : 'Unavailable'}
+                    </span>
+                  </div>
+                  {verifyStatus.sampleOhlc && (
+                    <div className="bg-white/80 border border-emerald-200 rounded-lg p-2 text-[10px] font-mono text-slate-700 space-y-0.5">
+                      <div>
+                        <strong>{verifyStatus.sampleOhlc.symbol || 'HDFCBANK'} Live OHLC:</strong> O: ₹{verifyStatus.sampleOhlc.open} | H: ₹{verifyStatus.sampleOhlc.high} | L: ₹{verifyStatus.sampleOhlc.low} | LTP: ₹{verifyStatus.sampleOhlc.lastPrice}
+                        {verifyStatus.sampleOhlc.niftyLtp ? ` | NIFTY: ₹${verifyStatus.sampleOhlc.niftyLtp}` : ''}
+                      </div>
+                      {verifyStatus.sampleOhlc.sampleFirst15m && (
+                        <div>
+                          <strong>First 15m ({verifyStatus.sampleOhlc.sampleFirst15m.timeStr}):</strong> O: ₹{verifyStatus.sampleOhlc.sampleFirst15m.open} | H: ₹{verifyStatus.sampleOhlc.sampleFirst15m.high} | L: ₹{verifyStatus.sampleOhlc.sampleFirst15m.low} | C: ₹{verifyStatus.sampleOhlc.sampleFirst15m.close}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           )}
 

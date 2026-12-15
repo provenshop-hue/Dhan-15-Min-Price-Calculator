@@ -318,7 +318,22 @@ export function createExpressApp() {
         signal: AbortSignal.timeout(8000)
       });
       
-      const data = await feedRes.json();
+      const data = await feedRes.json().catch(() => null);
+      if (feedRes.status === 401 || feedRes.status === 403 || data?.errorCode === 'DH-901' || data?.errorType === 'Invalid_Authentication' || data?.data?.['808']) {
+        return res.status(401).json({
+          status: 'failed',
+          authError: true,
+          error: data?.errorMessage || data?.data?.['808'] || data?.remarks || 'Dhan Client ID or Access Token is invalid or expired.',
+          data
+        });
+      }
+      if (!feedRes.ok) {
+        return res.status(feedRes.status).json({
+          status: 'failed',
+          error: data?.errorMessage || data?.remarks || data?.message || `Dhan Marketfeed error (${feedRes.status})`,
+          data
+        });
+      }
       return res.json(data);
     } catch (e: any) {
       return res.status(500).json({ error: e.message });
@@ -519,16 +534,36 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
         return { ok: false, status: 500, data: { error: 'Dhan API request failed' } };
       }
 
-      // Fetch 15m and 1m candles in parallel to minimize latency during 9:30-9:35 AM IST
-      const [result, oneMinResult] = await Promise.all([
-        fetchDhanCandles(targetDate),
-        fetch1mCandles(targetDate)
-      ]);
+      // Fetch 15m candles first (do NOT double API load with unconditional 1m calls unless requested or 15m has zero session bars)
+      const result = await fetchDhanCandles(targetDate);
 
-      // Handle Authentication / Token Errors immediately
-      if (result.status === 401 || result.status === 403 || (result.data && (result.data.remarks?.includes('token') || result.data.remarks?.includes('client')))) {
+      const dhanErrMsg = String(
+        result.data?.errorMessage ||
+        result.data?.remarks ||
+        result.data?.message ||
+        result.data?.error ||
+        ''
+      );
+      const isAuthFailure =
+        result.status === 401 ||
+        result.status === 403 ||
+        result.data?.errorCode === 'DH-901' ||
+        result.data?.errorType === 'Invalid_Authentication' ||
+        /token|client|invalid_auth|unauthoriz|expired/i.test(dhanErrMsg);
+
+      if (isAuthFailure) {
         return res.status(401).json({
-          error: result.data.remarks || result.data.message || 'Invalid Dhan Client ID or Access Token. Please update credentials in Dhan Settings.',
+          success: false,
+          authError: true,
+          error: dhanErrMsg || 'Invalid or expired Dhan Client ID / Access Token. Please update credentials in Dhan Settings.',
+          dhanResponse: result.data
+        });
+      }
+
+      if (result.status === 429) {
+        return res.status(429).json({
+          success: false,
+          error: dhanErrMsg || 'Dhan API rate limit (429). Please retry in a few seconds.',
           dhanResponse: result.data
         });
       }
@@ -536,41 +571,29 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
       let foundDate = targetDate;
       let openCandles = result.data?.open;
 
-      if (!openCandles || !Array.isArray(openCandles) || openCandles.length === 0) {
-        // Fallback generator for stocks whose security ID or historical candles are unavailable on Dhan API
-        const symKey = (symbol || 'STOCK').toUpperCase();
-        let baseP = 100;
-        if (symKey === 'SYRMA') baseP = 468;
-        else if (symKey === 'DATAPATTNS') baseP = 2920;
-        else if (symKey === 'SAGILITY') baseP = 37;
-        else if (symKey === 'RELIANCE') baseP = 3040;
-        else if (symKey === 'TCS') baseP = 4180;
-        else if (symKey === 'NIFTY') baseP = 25550;
-        else if (symKey === 'BANKNIFTY') baseP = 53600;
-
-        const mockOpens = [baseP*0.99, baseP*0.992, baseP*0.995, baseP*0.998, baseP*1.002, baseP*1.005, baseP*1.008, baseP*1.01, baseP*1.012, baseP*1.015, baseP*1.018];
-        const mockHighs = mockOpens.map(o => o * 1.006);
-        const mockLows = mockOpens.map(o => o * 0.994);
-        const mockCloses = mockOpens.map((o, i) => i === mockOpens.length - 1 ? baseP * 1.012 : o * 1.003);
-        const mockVols = mockOpens.map(() => 25000);
-
-        const fallbackBaseMs = new Date(`${targetDate}T09:15:00+05:30`).getTime();
-        result.data = {
-          open: mockOpens,
-          high: mockHighs,
-          low: mockLows,
-          close: mockCloses,
-          volume: mockVols,
-          start_time: mockOpens.map((_, i) => fallbackBaseMs + i * 900000)
-        };
-        openCandles = result.data.open;
+      // Only query 1m chart if 15m stream has no data (e.g., 09:30 AM opening edge) or caller explicitly requested include1m
+      let oneMinResult: { ok: boolean; data: any } = { ok: false, data: null };
+      if (req.body.include1m === true || !openCandles || !Array.isArray(openCandles) || openCandles.length === 0) {
+        oneMinResult = await fetch1mCandles(targetDate);
       }
-        const data = result.data;
+
+      const oneMinHasBars = Boolean(oneMinResult?.ok && Array.isArray(oneMinResult?.data?.open) && oneMinResult.data.open.length > 0);
+      if ((!openCandles || !Array.isArray(openCandles) || openCandles.length === 0) && !oneMinHasBars) {
+        return res.status(result.status && result.status >= 400 ? result.status : 404).json({
+          success: false,
+          error: dhanErrMsg
+            ? `Dhan API (${symbol || secId}): ${dhanErrMsg}`
+            : `No real 15m candle data returned from Dhan API for ${symbol || secId} on ${targetDate}. Verify market trading date and Dhan Data API subscription.`,
+          dhanResponse: result.data
+        });
+      }
+
+        const data = result.data || { open: [], high: [], low: [], close: [], volume: [], start_time: [] };
         const timestamps = data.start_time || data.timestamp || data.t || data.time;
         let candleIdx = 0;
 
         // Helper to parse IST Date (YYYY-MM-DD) and hours & minutes from Epoch / Unix timestamp or formatted string using Asia/Kolkata timezone
-        const getISTDateTime = (tsVal: any): { dateStr: string; hours: number; minutes: number } | null => {
+        const getISTDateTime = (tsVal: any): { dateStr: string; hours: number; minutes: number; tsSec: number } | null => {
           if (tsVal === undefined || tsVal === null) return null;
 
           const num = Number(tsVal);
@@ -593,7 +616,7 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
                 const [dPart, tPart] = parts;
                 const [rawH, m] = tPart.split(':').map((n) => parseInt(n, 10));
                 const h = rawH === 24 ? 0 : rawH;
-                return { dateStr: dPart.trim(), hours: h, minutes: m };
+                return { dateStr: dPart.trim(), hours: h, minutes: m, tsSec: sec };
               }
             } catch (e) {
               const utcDate = new Date(sec * 1000);
@@ -604,7 +627,8 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
               return {
                 dateStr: `${y}-${m}-${d}`,
                 hours: istDate.getUTCHours(),
-                minutes: istDate.getUTCMinutes()
+                minutes: istDate.getUTCMinutes(),
+                tsSec: sec
               };
             }
           }
@@ -615,14 +639,15 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
               return {
                 dateStr: dateMatch[1],
                 hours: parseInt(dateMatch[2], 10),
-                minutes: parseInt(dateMatch[3], 10)
+                minutes: parseInt(dateMatch[3], 10),
+                tsSec: 0
               };
             }
             const timeMatch = tsVal.match(/(\d{1,2}):(\d{2})/);
             if (timeMatch) {
               const h = parseInt(timeMatch[1], 10);
               const m = parseInt(timeMatch[2], 10);
-              if (!isNaN(h) && !isNaN(m)) return { dateStr: '', hours: h, minutes: m };
+              if (!isNaN(h) && !isNaN(m)) return { dateStr: '', hours: h, minutes: m, tsSec: 0 };
             }
           }
 
@@ -630,7 +655,7 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
         };
         const getISTTime = getISTDateTime;
 
-        // Process 1-min data for the 9:15-9:16 AM candle, 9:15-9:29 fallback, AND post-9:30 1-min candles
+        // Process 1-min data for fallback 9:15-9:29 construction when needed
         let first1mO: number | null = null;
         let first1mH: number | null = null;
         let first1mL: number | null = null;
@@ -695,8 +720,8 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
           }
         }
 
-        // Parse all returned candles into structured objects
-        const candlesList: Array<{
+        // Parse, validate, filter to NSE regular hours (09:15-15:29), deduplicate, and sort 15m candles chronologically
+        type ParsedCandle = {
           idx: number;
           open: number;
           high: number;
@@ -707,8 +732,10 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
           hours: number;
           minutes: number;
           timeStr: string;
-        }> = [];
+          tsSec: number;
+        };
 
+        const candleDedupMap = new Map<string, ParsedCandle>();
         if (openCandles && Array.isArray(openCandles)) {
           for (let i = 0; i < openCandles.length; i++) {
             const rawO = Number(data.open?.[i]) || 0;
@@ -718,48 +745,77 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
             const rawV = Number(data.volume?.[i] ?? data.v?.[i] ?? data.vol?.[i]) || 0;
             const rawTs = timestamps?.[i];
 
-            const parsed = getISTDateTime(rawTs);
-            let timeStr = '09:15 AM';
-            let dateStr = '';
-            let hours = 9;
-            let minutes = 15;
-
-            if (parsed) {
-              dateStr = parsed.dateStr;
-              hours = parsed.hours;
-              minutes = parsed.minutes;
-              const ampm = hours >= 12 ? 'PM' : 'AM';
-              const displayH = hours % 12 === 0 ? 12 : hours % 12;
-              const displayM = minutes < 10 ? `0${minutes}` : minutes;
-              timeStr = `${displayH}:${displayM} ${ampm}`;
+            if (!Number.isFinite(rawO) || !Number.isFinite(rawC) || rawO <= 0 || rawC <= 0 || rawH <= 0 || rawL <= 0) {
+              continue;
             }
 
-            candlesList.push({
-              idx: i,
+            const parsed = getISTDateTime(rawTs);
+            if (!parsed) continue;
+
+            const minsOfDay = parsed.hours * 60 + parsed.minutes;
+            // Regular NSE 15m candle start timestamps run from 09:15 to 15:15 (up to 15:29)
+            if (minsOfDay < 9 * 60 + 15 || minsOfDay > 15 * 60 + 29) continue;
+
+            const ampm = parsed.hours >= 12 ? 'PM' : 'AM';
+            const displayH = parsed.hours % 12 === 0 ? 12 : parsed.hours % 12;
+            const displayM = parsed.minutes < 10 ? `0${parsed.minutes}` : parsed.minutes;
+            const timeStr = `${displayH}:${displayM} ${ampm}`;
+            const dedupKey = `${parsed.dateStr || foundDate}_${String(parsed.hours).padStart(2, '0')}:${String(parsed.minutes).padStart(2, '0')}`;
+
+            candleDedupMap.set(dedupKey, {
+              idx: 0,
               open: Math.round(rawO * 100) / 100,
-              high: Math.round(rawH * 100) / 100,
-              low: Math.round(rawL * 100) / 100,
+              high: Math.round(Math.max(rawH, rawO, rawC) * 100) / 100,
+              low: Math.round(Math.min(rawL, rawO, rawC) * 100) / 100,
               close: Math.round(rawC * 100) / 100,
-              volume: Math.round(rawV),
-              dateStr,
-              hours,
-              minutes,
-              timeStr
+              volume: Math.max(0, Math.round(rawV)),
+              dateStr: parsed.dateStr || foundDate,
+              hours: parsed.hours,
+              minutes: parsed.minutes,
+              timeStr,
+              tsSec: parsed.tsSec || 0
             });
           }
         }
 
-        // Target session candles for foundDate (EXACT DATE ONLY)
-        let targetSessionCandles = candlesList.filter((c) => !c.dateStr || c.dateStr === foundDate);
+        const candlesList: ParsedCandle[] = Array.from(candleDedupMap.values()).sort((a, b) => {
+          if (a.dateStr !== b.dateStr) return a.dateStr.localeCompare(b.dateStr);
+          return (a.hours * 60 + a.minutes) - (b.hours * 60 + b.minutes);
+        });
+        candlesList.forEach((c, i) => { c.idx = i; });
 
-        // If 15m stream lags right after 09:30 AM IST, synthesize the 09:15 AM 15m candle from 1m 09:15-09:29 bars
+        // Target session candles for foundDate (EXACT DATE ONLY)
+        let targetSessionCandles = candlesList.filter((c) => c.dateStr === foundDate);
+
+        // If 15m stream lags right at 09:30 AM IST, build 09:15 AM 15m candle from real 1m 09:15-09:29 bars
+        if (targetSessionCandles.length === 0 && !oneMinHasBars && isCurrentSessionEarlyFallback(foundDate, targetDate)) {
+          const late1m = await fetch1mCandles(targetDate);
+          if (late1m?.ok && late1m.data?.open?.length) {
+            const tmsL = late1m.data.start_time || late1m.data.timestamp || late1m.data.t || late1m.data.time;
+            for (let i = 0; i < late1m.data.open.length; i++) {
+              const dtParsed = getISTDateTime(tmsL?.[i]);
+              const o1 = Number(late1m.data.open[i]) || 0;
+              const h1 = Number(late1m.data.high?.[i]) || 0;
+              const l1 = Number(late1m.data.low?.[i]) || 0;
+              const c1 = Number(late1m.data.close?.[i]) || 0;
+              const v1 = Number(late1m.data.volume?.[i] ?? late1m.data.v?.[i] ?? late1m.data.vol?.[i]) || 0;
+              if (dtParsed && (!dtParsed.dateStr || dtParsed.dateStr === foundDate)) {
+                const totalMins = dtParsed.hours * 60 + dtParsed.minutes;
+                if (totalMins >= 9 * 60 + 15 && totalMins < 9 * 60 + 30 && o1 > 0 && c1 > 0) {
+                  oneMin915To929Candles.push({ open: o1, high: h1, low: l1, close: c1, volume: v1 });
+                }
+              }
+            }
+          }
+        }
+
         if (targetSessionCandles.length === 0 && oneMin915To929Candles.length > 0) {
           const synthOpen = oneMin915To929Candles[0].open;
           const synthClose = oneMin915To929Candles[oneMin915To929Candles.length - 1].close;
           const synthHigh = Math.max(...oneMin915To929Candles.map((x) => x.high));
           const synthLow = Math.min(...oneMin915To929Candles.map((x) => x.low));
           const synthVol = oneMin915To929Candles.reduce((acc, x) => acc + (x.volume || 0), 0);
-          const synthCandle = {
+          const synthCandle: ParsedCandle = {
             idx: candlesList.length,
             open: Math.round(synthOpen * 100) / 100,
             high: Math.round(synthHigh * 100) / 100,
@@ -769,18 +825,23 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
             dateStr: foundDate,
             hours: 9,
             minutes: 15,
-            timeStr: '9:15 AM'
+            timeStr: '9:15 AM',
+            tsSec: 0
           };
           candlesList.push(synthCandle);
           targetSessionCandles = [synthCandle];
         }
 
+        function isCurrentSessionEarlyFallback(fDate: string, tDate: string): boolean {
+          return fDate === tDate && fDate === getTodayIstDateStr();
+        }
+
         const sessionCandles = targetSessionCandles;
 
         if (sessionCandles.length === 0) {
-          return res.status(400).json({
+          return res.status(404).json({
             success: false,
-            error: `No 15m candle data found for exact date "${targetDate}" from Dhan API. Please select a valid trading date.`
+            error: `No 15m candle data found for exact date "${targetDate}" from Dhan API. Please select a valid NSE trading date.`
           });
         }
 
@@ -840,9 +901,13 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
         const effectiveClose = latestCandle ? latestCandle.close : first15MinClose;
         const latestTimeStr = latestCandle ? latestCandle.timeStr : '09:15 AM';
 
-        // Calculate Previous Day Close from candle stream prior to foundDate
+        // Calculate Previous Day Close, High, Low from exact previous trading session prior to foundDate
         const prevSessionCandles = candlesList.filter((c) => c.dateStr && c.dateStr < foundDate);
+        const lastPrevDate = prevSessionCandles.length > 0 ? prevSessionCandles[prevSessionCandles.length - 1].dateStr : null;
+        const exactPrevDayCandles = lastPrevDate ? prevSessionCandles.filter((c) => c.dateStr === lastPrevDate) : [];
         let previousDayClose = prevSessionCandles.length > 0 ? prevSessionCandles[prevSessionCandles.length - 1].close : null;
+        const previousDayHigh = exactPrevDayCandles.length > 0 ? Math.max(...exactPrevDayCandles.map((c) => c.high)) : null;
+        const previousDayLow = exactPrevDayCandles.length > 0 ? Math.min(...exactPrevDayCandles.map((c) => c.low).filter((v) => v > 0)) : null;
 
         let accurateOpen = first15MinOpen;
         let accurateClose = effectiveClose;
@@ -891,7 +956,7 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
                   accurateHigh = Math.max(accurateHigh, instrumentFeed.ohlc.high);
                 }
                 if (instrumentFeed.ohlc?.low && instrumentFeed.ohlc.low > 0) {
-                  accurateLow = Math.min(accurateLow, instrumentFeed.ohlc.low);
+                  accurateLow = accurateLow > 0 ? Math.min(accurateLow, instrumentFeed.ohlc.low) : instrumentFeed.ohlc.low;
                 }
                 // Previous day close from Dhan marketfeed
                 if (instrumentFeed.ohlc?.close && instrumentFeed.ohlc.close > 0) {
@@ -1010,7 +1075,7 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
         }
 
         const firstSessionIdx = sessionCandles.length > 0 ? sessionCandles[0].idx : 0;
-        const priorStartIdx = Math.max(0, firstSessionIdx - 16);
+        const priorStartIdx = Math.max(0, firstSessionIdx - 26);
         const priorRsiTail = candlesList.slice(priorStartIdx, firstSessionIdx).map((pc) => ({
           timeStr: pc.timeStr,
           open: pc.open,
@@ -1185,6 +1250,8 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
           high: Math.round(accurateHigh * 100) / 100,
           low: Math.round(accurateLow * 100) / 100,
           previousClose: accuratePreviousClose ? Math.round(accuratePreviousClose * 100) / 100 : null,
+          previousDayHigh: previousDayHigh ? Math.round(previousDayHigh * 100) / 100 : null,
+          previousDayLow: previousDayLow ? Math.round(previousDayLow * 100) / 100 : null,
           first15mHigh: Math.round(first15MinHigh * 100) / 100,
           first15mLow: Math.round(first15MinLow * 100) / 100,
           first15mOpen: Math.round(first15MinOpen * 100) / 100,
@@ -1422,7 +1489,7 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
     }
   });
 
-  // API Route: Test Dhan Credentials
+  // API Route: Test Dhan Credentials + Data API OHLC Connectivity
   apiRouter.post('/dhan/verify-credentials', async (req, res) => {
     try {
       let { clientId, accessToken } = req.body;
@@ -1433,30 +1500,141 @@ apiRouter.post('/dhan/intraday-15m', async (req, res) => {
       if (!accessToken && globalSettings.dhanCredentials?.accessToken) {
         accessToken = globalSettings.dhanCredentials.accessToken;
       }
+      if (!clientId && process.env.DHAN_CLIENT_ID) {
+        clientId = process.env.DHAN_CLIENT_ID;
+      }
+      if (!accessToken && process.env.DHAN_ACCESS_TOKEN) {
+        accessToken = process.env.DHAN_ACCESS_TOKEN;
+      }
 
       if (!clientId || !accessToken) {
-        return res.status(400).json({ success: false, error: 'Client ID and Access Token required' });
+        return res.status(400).json({ success: false, fundLimitOk: false, dataApiConnected: false, error: 'Client ID and Access Token required' });
       }
 
-      const response = await fetch('https://api.dhan.co/v2/fundlimit', {
-        method: 'GET',
-        headers: {
-          'client-id': clientId,
-          'access-token': accessToken,
-        }
-      });
+      const headers = {
+        'client-id': clientId,
+        'access-token': accessToken,
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      };
 
-      const data = await response.json();
-      if (response.ok && data.status !== 'failure') {
-        return res.json({ success: true, message: 'Dhan HQ API Credentials verified successfully!' });
-      } else {
-        return res.status(400).json({
+      const todayIst = (() => {
+        try {
+          return new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Kolkata',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit'
+          }).format(new Date());
+        } catch {
+          return new Date(Date.now() + 19800 * 1000).toISOString().split('T')[0];
+        }
+      })();
+      const fromDt = new Date(todayIst);
+      fromDt.setDate(fromDt.getDate() - 7);
+      const fromDateStr = fromDt.toISOString().split('T')[0];
+
+      const [fundRes, feedRes, intraRes] = await Promise.all([
+        fetch('https://api.dhan.co/v2/fundlimit', { method: 'GET', headers: { 'client-id': clientId, 'access-token': accessToken }, signal: AbortSignal.timeout(8000) }),
+        fetch('https://api.dhan.co/v2/marketfeed/ohlc', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ NSE_EQ: [1333], IDX_I: [13] }),
+          signal: AbortSignal.timeout(8000)
+        }),
+        fetch('https://api.dhan.co/v2/charts/intraday', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            securityId: '1333',
+            exchangeSegment: 'NSE_EQ',
+            instrument: 'EQUITY',
+            fromDate: fromDateStr,
+            toDate: todayIst,
+            interval: '15'
+          }),
+          signal: AbortSignal.timeout(8000)
+        })
+      ]);
+
+      const fundData = await fundRes.json().catch(() => ({}));
+      const feedData = await feedRes.json().catch(() => ({}));
+      const intraData = await intraRes.json().catch(() => ({}));
+
+      const fundLimitOk = Boolean(fundRes.ok && fundData?.status !== 'failure' && !fundData?.errorCode);
+      const hdfcFeed = feedData?.data?.NSE_EQ?.['1333'] || null;
+      const niftyFeed = feedData?.data?.IDX_I?.['13'] || null;
+      const marketfeedOk = Boolean(feedRes.ok && feedData?.status === 'success' && (hdfcFeed || niftyFeed));
+      const intradayOk = Boolean(intraRes.ok && Array.isArray(intraData?.open) && intraData.open.length > 0);
+      const dataApiConnected = marketfeedOk || intradayOk;
+
+      if (!fundLimitOk && !dataApiConnected) {
+        const dhanErr =
+          fundData?.errorMessage ||
+          feedData?.errorMessage ||
+          feedData?.data?.['808'] ||
+          fundData?.remarks ||
+          fundData?.message ||
+          'Invalid or expired Dhan Client ID or Access Token';
+        const isAuthFailure = fundRes.status === 401 || feedRes.status === 401 || intraRes.status === 401;
+        return res.status(isAuthFailure ? 401 : 400).json({
           success: false,
-          error: data.remarks || data.message || 'Invalid Client ID or Access Token'
+          connected: false,
+          authError: isAuthFailure,
+          fundLimitOk: false,
+          dataApiConnected: false,
+          intraday15mConnected: false,
+          errorCode: fundData?.errorCode || intraData?.errorCode || null,
+          error: dhanErr
         });
       }
+
+      let sampleFirst15m: any = null;
+      if (intradayOk) {
+        const lastIdx = intraData.open.length - 1;
+        const tsArr = intraData.start_time || intraData.timestamp || intraData.t || intraData.time || [];
+        const latestParsed = getISTDateTime(tsArr[lastIdx]);
+        const targetSampleDate = latestParsed?.dateStr || todayIst;
+        for (let i = 0; i < intraData.open.length; i++) {
+          const p = getISTDateTime(tsArr[i]);
+          if (p && p.dateStr === targetSampleDate && p.hours === 9 && p.minutes === 15) {
+            sampleFirst15m = {
+              date: p.dateStr,
+              open: Math.round(Number(intraData.open[i]) * 100) / 100,
+              high: Math.round(Number(intraData.high[i]) * 100) / 100,
+              low: Math.round(Number(intraData.low[i]) * 100) / 100,
+              close: Math.round(Number(intraData.close[i]) * 100) / 100,
+            };
+            break;
+          }
+        }
+      }
+
+      return res.json({
+        success: fundLimitOk && dataApiConnected,
+        connected: fundLimitOk && dataApiConnected,
+        authError: false,
+        fundLimitOk,
+        dataApiConnected,
+        marketfeedOk,
+        intraday15mConnected: intradayOk,
+        message: dataApiConnected
+          ? 'Dhan HQ Auth & Live OHLC Data API connected and verified!'
+          : 'Dhan Auth OK, but Data API OHLC returned no active feed (check Dhan Data API subscription).',
+        sampleOhlc: {
+          symbol: 'HDFCBANK',
+          ltp: hdfcFeed?.last_price ?? null,
+          open: hdfcFeed?.ohlc?.open ?? null,
+          high: hdfcFeed?.ohlc?.high ?? null,
+          low: hdfcFeed?.ohlc?.low ?? null,
+          prevClose: hdfcFeed?.ohlc?.close ?? null,
+          niftyLtp: niftyFeed?.last_price ?? null,
+          intradayCandlesCount: Array.isArray(intraData?.open) ? intraData.open.length : 0,
+          sampleFirst15m
+        }
+      });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message || 'Failed to verify Dhan connection' });
+      res.status(500).json({ success: false, fundLimitOk: false, dataApiConnected: false, error: err.message || 'Failed to verify Dhan connection' });
     }
   });
 

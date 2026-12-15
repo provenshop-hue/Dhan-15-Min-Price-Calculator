@@ -52,7 +52,7 @@ import { Download, RefreshCw, Sparkles, CheckCircle, AlertCircle, Star } from 'l
 export default function App() {
   // Dhan API Credentials State (Client ID hardcoded to 1108346384)
   const [credentials, setCredentials] = useState<DhanApiCredentials>(() => {
-    const today = new Date().toISOString().split('T')[0];
+    const today = getCurrentIstClock().dateStr;
     const saved = localStorage.getItem('dhan_gann_creds');
     if (saved) {
       try {
@@ -60,7 +60,7 @@ export default function App() {
         return {
           ...parsed,
           clientId: '1108346384',
-          date: today // Always default to today's date on startup
+          date: today // Always default to today's IST date on startup
         };
       } catch (e) {
         console.error('Failed to parse saved credentials', e);
@@ -73,6 +73,30 @@ export default function App() {
       segment: 'NSE_EQ',
       isConfigured: false
     };
+  });
+
+  const [dhanConnectionStatus, setDhanConnectionStatus] = useState<{
+    checked: boolean;
+    checking: boolean;
+    connected: boolean;
+    fundLimitOk: boolean;
+    dataApiConnected: boolean;
+    intraday15mConnected: boolean;
+    errorCode?: string | null;
+    message?: string;
+    sampleOhlc?: any;
+    checkedAt?: string | null;
+  }>({
+    checked: false,
+    checking: false,
+    connected: false,
+    fundLimitOk: false,
+    dataApiConnected: false,
+    intraday15mConnected: false,
+    errorCode: null,
+    message: '',
+    sampleOhlc: null,
+    checkedAt: null
   });
 
   // Stocks State
@@ -300,6 +324,8 @@ export default function App() {
             highPrice,
             lowPrice,
             previousClose: data.previousClose !== undefined ? data.previousClose : stk.previousClose,
+            previousDayHigh: data.previousDayHigh !== undefined ? data.previousDayHigh : stk.previousDayHigh,
+            previousDayLow: data.previousDayLow !== undefined ? data.previousDayLow : stk.previousDayLow,
             first15mOpen: data.first15mOpen ?? stk.first15mOpen,
             first15mClose: data.first15mClose ?? stk.first15mClose,
             first15mHigh: data.first15mHigh,
@@ -491,6 +517,68 @@ export default function App() {
     }
   };
 
+  const verifyDhanConnection = async (credsToCheck?: DhanApiCredentials) => {
+    const targetCreds = credsToCheck || credentialsRef.current;
+    if (!targetCreds?.accessToken?.trim()) {
+      setDhanConnectionStatus({
+        checked: true,
+        checking: false,
+        connected: false,
+        fundLimitOk: false,
+        dataApiConnected: false,
+        intraday15mConnected: false,
+        errorCode: 'MISSING_TOKEN',
+        message: 'Dhan Access Token is missing. Please configure credentials in Settings.',
+        sampleOhlc: null,
+        checkedAt: getCurrentIstClock().timeStr
+      });
+      return false;
+    }
+
+    setDhanConnectionStatus((prev) => ({ ...prev, checking: true }));
+    try {
+      const res = await fetch('/api/dhan/verify-credentials', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clientId: targetCreds.clientId || '1108346384',
+          accessToken: targetCreds.accessToken.trim()
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      const connected = Boolean(res.ok && data.success);
+      setDhanConnectionStatus({
+        checked: true,
+        checking: false,
+        connected,
+        fundLimitOk: Boolean(data.fundLimitOk),
+        dataApiConnected: Boolean(data.dataApiConnected),
+        intraday15mConnected: Boolean(data.intraday15mConnected),
+        errorCode: data.errorCode || null,
+        message: connected
+          ? (data.message || 'Dhan HQ API & Data OHLC endpoints verified.')
+          : (data.error || 'Dhan HQ API authentication or OHLC feed failed.'),
+        sampleOhlc: data.sampleOhlc || null,
+        checkedAt: getCurrentIstClock().timeStr
+      });
+      return connected;
+    } catch (err: any) {
+      setDhanConnectionStatus({
+        checked: true,
+        checking: false,
+        connected: false,
+        fundLimitOk: false,
+        dataApiConnected: false,
+        intraday15mConnected: false,
+        errorCode: 'NETWORK_ERROR',
+        message: err?.message || 'Unable to reach Dhan verification proxy.',
+        sampleOhlc: null,
+        checkedAt: getCurrentIstClock().timeStr
+      });
+      return false;
+    }
+  };
+
   // Load global settings from server on initial mount
   useEffect(() => {
     fetch('/api/settings')
@@ -500,16 +588,19 @@ export default function App() {
           const { dhanCredentials, isUnlocked: serverUnlocked, accountCapital, pinnedStockIds } = data.settings;
           
           if (dhanCredentials && (dhanCredentials.clientId || dhanCredentials.accessToken)) {
-            setCredentials((prev) => {
-              const updated: DhanApiCredentials = {
-                ...prev,
-                ...dhanCredentials,
-                date: dhanCredentials.date || prev.date,
-                isConfigured: Boolean(dhanCredentials.clientId && dhanCredentials.accessToken)
-              };
-              localStorage.setItem('dhan_gann_creds', JSON.stringify(updated));
-              return updated;
-            });
+            const istToday = getCurrentIstClock().dateStr;
+            const mergedCreds: DhanApiCredentials = {
+              clientId: '1108346384',
+              accessToken: dhanCredentials.accessToken || '',
+              segment: dhanCredentials.segment || 'NSE_EQ',
+              date: dhanCredentials.date || istToday,
+              isConfigured: Boolean((dhanCredentials.clientId || '1108346384') && dhanCredentials.accessToken)
+            };
+            setCredentials(mergedCreds);
+            localStorage.setItem('dhan_gann_creds', JSON.stringify(mergedCreds));
+            if (mergedCreds.isConfigured) {
+              verifyDhanConnection(mergedCreds);
+            }
           }
 
           if (serverUnlocked === true) {
@@ -533,14 +624,24 @@ export default function App() {
   }, []);
 
   // Save credentials to localStorage and server (Client ID hardcoded to 1108346384)
-  const handleSaveCredentials = (newCreds: DhanApiCredentials) => {
-    const forcedCreds = { ...newCreds, clientId: '1108346384' };
+  const handleSaveCredentials = async (newCreds: DhanApiCredentials) => {
+    const forcedCreds: DhanApiCredentials = { ...newCreds, clientId: '1108346384' };
     setCredentials(forcedCreds);
     localStorage.setItem('dhan_gann_creds', JSON.stringify(forcedCreds));
     syncGlobalSettings({ dhanCredentials: forcedCreds });
+    if (forcedCreds.accessToken?.trim()) {
+      fetch('/api/dhan/update-token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clientId: '1108346384', accessToken: forcedCreds.accessToken.trim() })
+      }).catch(() => {});
+    }
+    const ok = await verifyDhanConnection(forcedCreds);
     setNotification({
-      type: 'success',
-      message: 'Dhan API credentials saved globally!'
+      type: ok ? 'success' : 'error',
+      message: ok
+        ? 'Dhan API credentials verified & saved globally!'
+        : 'Saved Dhan credentials, but verification failed — please check token validity.'
     });
   };
 
@@ -679,24 +780,40 @@ export default function App() {
 
         const data = await res.json();
         if (res.ok && data.success) {
-          return { success: true, data, secId };
+          return { success: true, data, secId, status: res.status, authError: false };
         }
 
-        if (attempt < 2 && (res.status >= 500 || res.status === 429)) {
+        const isAuthFail = Boolean(
+          data?.authError ||
+          res.status === 401 ||
+          res.status === 403 ||
+          String(data?.errorCode || '').includes('DH-901') ||
+          String(data?.error || '').toLowerCase().includes('expired') ||
+          String(data?.error || '').toLowerCase().includes('invalid_authentication')
+        );
+
+        if (!isAuthFail && attempt < 2 && (res.status >= 500 || res.status === 429)) {
           await new Promise((r) => setTimeout(r, 400));
           continue;
         }
 
-        return { success: false, error: data.error || 'Failed to fetch candle data', secId };
+        return {
+          success: false,
+          error: data.error || 'Failed to fetch candle data',
+          secId,
+          status: res.status,
+          authError: isAuthFail,
+          errorCode: data?.errorCode || null
+        };
       } catch (err: any) {
         if (attempt < 2) {
           await new Promise((r) => setTimeout(r, 500));
           continue;
         }
-        return { success: false, error: err.message || 'Network request failed', secId };
+        return { success: false, error: err.message || 'Network request failed', secId, status: 500, authError: false };
       }
     }
-    return { success: false, error: 'Network request failed', secId };
+    return { success: false, error: 'Network request failed', secId, status: 500, authError: false };
   };
 
   // Fetch single stock candle from Dhan API
@@ -731,6 +848,8 @@ export default function App() {
         highPrice,
         lowPrice,
         previousClose: data.previousClose !== undefined ? data.previousClose : stock.previousClose,
+        previousDayHigh: data.previousDayHigh !== undefined ? data.previousDayHigh : stock.previousDayHigh,
+        previousDayLow: data.previousDayLow !== undefined ? data.previousDayLow : stock.previousDayLow,
         first15mOpen: data.first15mOpen ?? stock.first15mOpen,
         first15mClose: data.first15mClose ?? stock.first15mClose,
         first15mHigh: data.first15mHigh,
@@ -792,7 +911,17 @@ export default function App() {
         message: `Fetched 15-min candle for ${stock.symbol}! Open: ₹${openPrice}, Close: ₹${closePrice}`
       });
     } else {
-      if (result.error && (result.error.toLowerCase().includes('missing dhan credentials') || result.error.toLowerCase().includes('client id and access token'))) {
+      if (result.authError || (result.error && (result.error.toLowerCase().includes('missing dhan credentials') || result.error.toLowerCase().includes('client id and access token')))) {
+        setDhanConnectionStatus((prev) => ({
+          ...prev,
+          checked: true,
+          checking: false,
+          connected: false,
+          fundLimitOk: false,
+          dataApiConnected: false,
+          errorCode: result.errorCode || 'DH-901',
+          message: result.error || 'Dhan API authentication failed or token expired.'
+        }));
         setIsSettingsOpen(true);
       }
       setStocks((prev) =>
@@ -879,6 +1008,10 @@ export default function App() {
                   highPrice: data.high,
                   lowPrice: data.low,
                   previousClose: data.previousClose !== undefined ? data.previousClose : stk.previousClose,
+                  previousDayHigh: data.previousDayHigh !== undefined ? data.previousDayHigh : stk.previousDayHigh,
+                  previousDayLow: data.previousDayLow !== undefined ? data.previousDayLow : stk.previousDayLow,
+                  first15mOpen: data.first15mOpen ?? stk.first15mOpen,
+                  first15mClose: data.first15mClose ?? stk.first15mClose,
                   first15mHigh: data.first15mHigh,
                   first15mLow: data.first15mLow,
                   first1mOpen: data.first1mOpen,
@@ -956,6 +1089,7 @@ export default function App() {
     );
 
     let bulkMarketFeed: Record<string, any> = {};
+    let bulkAuthErrorMsg = '';
     try {
       const todayStr = getCurrentIstClock().dateStr;
       const isToday = !credentials.date || credentials.date === todayStr;
@@ -980,8 +1114,12 @@ export default function App() {
               exchangeSegment: credentials.segment || 'NSE_EQ'
             })
           });
-          const data = await res.json();
-          if (data?.status === 'success' && data?.data) {
+          const data = await res.json().catch(() => null);
+          if (!res.ok || data?.status === 'failed' || data?.authError) {
+            if (res.status === 401 || res.status === 403 || data?.authError || String(data?.errorCode || '').includes('DH-901')) {
+              bulkAuthErrorMsg = data?.error || 'Dhan API authentication failed or token expired (DH-901).';
+            }
+          } else if (data?.status === 'success' && data?.data) {
             for (const segKey of Object.keys(data.data)) {
               Object.assign(bulkMarketFeed, data.data[segKey]);
             }
@@ -992,9 +1130,31 @@ export default function App() {
       console.error("Failed to fetch bulk marketfeed", err);
     }
 
+    if (bulkAuthErrorMsg) {
+      setDhanConnectionStatus((prev) => ({
+        ...prev,
+        checked: true,
+        checking: false,
+        connected: false,
+        fundLimitOk: false,
+        dataApiConnected: false,
+        errorCode: 'DH-901',
+        message: bulkAuthErrorMsg,
+        checkedAt: getCurrentIstClock().timeStr
+      }));
+      setIsSettingsOpen(true);
+      setIsBulkLoading(false);
+      setNotification({
+        type: 'error',
+        message: `${bulkAuthErrorMsg} Update your Dhan Access Token in Settings.`
+      });
+      return;
+    }
+
     const CONCURRENCY = 5;
     let completed = 0;
     let authErrorOccurred = false;
+    let firstAuthErrorMessage = '';
 
     for (let i = 0; i < stocks.length; i += CONCURRENCY) {
       const chunk = stocks.slice(i, i + CONCURRENCY);
@@ -1010,26 +1170,8 @@ export default function App() {
           const hasBulkFeed = Boolean(bulkMarketFeed[secId]);
           const result = await fetchSingleStockCandle(stock, { skipMarketfeed: hasBulkFeed });
 
-          let success = result.success && result.data;
-          let data = result.data;
-
-          if (!success && bulkMarketFeed[secId]) {
-            const feed = bulkMarketFeed[secId];
-            if (feed.ohlc?.open > 0 || feed.last_price > 0) {
-              success = true;
-              data = {
-                open: feed.ohlc?.open || stock.openPrice || feed.last_price,
-                close: feed.last_price || feed.ohlc?.close || stock.closePrice,
-                high: feed.ohlc?.high || feed.last_price || stock.highPrice,
-                low: feed.ohlc?.low || feed.last_price || stock.lowPrice,
-                previousClose: feed.previous_close || stock.previousClose,
-                volume: feed.volume || 100000,
-                rsi: 50,
-                adx: 25,
-                rsiTimeline: []
-              };
-            }
-          }
+          const success = Boolean(result.success && result.data);
+          const data = result.data;
 
           if (success && data) {
             const finalSecId = data.securityId || result.secId || secId;
@@ -1042,7 +1184,7 @@ export default function App() {
                const feed = bulkMarketFeed[finalSecId];
                if (feed.ohlc?.open > 0) openPrice = feed.ohlc.open;
                if (feed.ohlc?.high > 0) highPrice = Math.max(highPrice, feed.ohlc.high);
-               if (feed.ohlc?.low > 0) lowPrice = Math.min(lowPrice, feed.ohlc.low);
+               if (feed.ohlc?.low > 0) lowPrice = lowPrice > 0 ? Math.min(lowPrice, feed.ohlc.low) : feed.ohlc.low;
                if (feed.last_price > 0) closePrice = feed.last_price;
             }
 
@@ -1062,6 +1204,8 @@ export default function App() {
                       highPrice,
                       lowPrice,
                       previousClose: data.previousClose !== undefined ? data.previousClose : s.previousClose,
+                      previousDayHigh: data.previousDayHigh !== undefined ? data.previousDayHigh : s.previousDayHigh,
+                      previousDayLow: data.previousDayLow !== undefined ? data.previousDayLow : s.previousDayLow,
                       first15mOpen: data.first15mOpen ?? s.first15mOpen,
                       first15mClose: data.first15mClose ?? s.first15mClose,
                       first15mHigh: data.first15mHigh,
@@ -1112,8 +1256,11 @@ export default function App() {
               )
             );
           } else {
-            if (result.error && (result.error.toLowerCase().includes('missing dhan credentials') || result.error.toLowerCase().includes('client id and access token'))) {
+            if (result.authError || (result.error && (result.error.toLowerCase().includes('missing dhan credentials') || result.error.toLowerCase().includes('client id and access token')))) {
               authErrorOccurred = true;
+              if (!firstAuthErrorMessage) {
+                firstAuthErrorMessage = result.error || 'Dhan API token invalid or expired.';
+              }
             }
             setFailedFetches(prev => [...prev, { symbol: stock.symbol, error: result.error || 'Fetch failed' }]);
             setStocks((prev) =>
@@ -1131,10 +1278,21 @@ export default function App() {
       );
 
       if (authErrorOccurred) {
+        setDhanConnectionStatus((prev) => ({
+          ...prev,
+          checked: true,
+          checking: false,
+          connected: false,
+          fundLimitOk: false,
+          dataApiConnected: false,
+          errorCode: 'DH-901',
+          message: firstAuthErrorMessage || 'Dhan API credentials invalid or expired.',
+          checkedAt: getCurrentIstClock().timeStr
+        }));
         setIsSettingsOpen(true);
         setNotification({
           type: 'error',
-          message: 'Dhan API credentials required! Please enter your Client ID and Access Token in Settings.'
+          message: firstAuthErrorMessage || 'Dhan API credentials required or expired! Please update your Access Token in Settings.'
         });
         setIsBulkLoading(false);
         return;
@@ -1192,12 +1350,36 @@ export default function App() {
         })
       });
       const data = await res.json().catch(() => null);
+      if (!res.ok || data?.status === 'failed' || data?.authError) {
+        if (res.status === 401 || res.status === 403 || data?.authError || String(data?.errorCode || '').includes('DH-901')) {
+          setDhanConnectionStatus((prev) => ({
+            ...prev,
+            checked: true,
+            checking: false,
+            connected: false,
+            fundLimitOk: false,
+            dataApiConnected: false,
+            errorCode: data?.errorCode || 'DH-901',
+            message: data?.error || 'Dhan API token expired or invalid.',
+            checkedAt: getCurrentIstClock().timeStr
+          }));
+        }
+        return;
+      }
       if (data?.status !== 'success' || !data?.data) return;
 
       const bulkMarketFeed: Record<string, any> = {};
       for (const segKey of Object.keys(data.data)) {
         Object.assign(bulkMarketFeed, data.data[segKey]);
       }
+
+      // Compute active 15m slot string matching rsiTimeline format (e.g. "09:30 AM")
+      const activeSlotMins = Math.min(915, Math.max(555, Math.floor(ist.totalMinutes / 15) * 15));
+      const slotH24 = Math.floor(activeSlotMins / 60);
+      const slotM = activeSlotMins % 60;
+      const slotAmPm = slotH24 >= 12 ? 'PM' : 'AM';
+      const slotH12 = slotH24 % 12 === 0 ? 12 : slotH24 % 12;
+      const activeSlotStr = `${String(slotH12).padStart(2, '0')}:${String(slotM).padStart(2, '0')} ${slotAmPm}`;
 
       setStocks((prev) =>
         prev.map((s) => {
@@ -1211,6 +1393,24 @@ export default function App() {
           const highPrice = feed.ohlc?.high > 0 ? Math.max(s.highPrice ?? 0, feed.ohlc.high) : (s.highPrice ?? closePrice);
           const lowPrice = feed.ohlc?.low > 0 ? Math.min(s.lowPrice && s.lowPrice > 0 ? s.lowPrice : feed.ohlc.low, feed.ohlc.low) : (s.lowPrice ?? closePrice);
           if (!openPrice || !closePrice) return s;
+
+          // Only update the currently forming 15m bar inside rsiTimeline when its slot matches activeSlotStr; never alter closed bars
+          let updatedTimeline = s.rsiTimeline;
+          if (s.rsiTimeline && s.rsiTimeline.length > 0 && ist.totalMinutes >= 555 && ist.totalMinutes <= 930) {
+            const lastIdx = s.rsiTimeline.length - 1;
+            const lastBar = s.rsiTimeline[lastIdx];
+            if (lastBar?.timeStr === activeSlotStr) {
+              updatedTimeline = [
+                ...s.rsiTimeline.slice(0, lastIdx),
+                {
+                  ...lastBar,
+                  close: closePrice,
+                  high: Math.max(lastBar.high ?? closePrice, closePrice),
+                  low: Math.min(lastBar.low && lastBar.low > 0 ? lastBar.low : closePrice, closePrice)
+                }
+              ];
+            }
+          }
 
           const calc = calculateGann15Min(
             openPrice,
@@ -1234,6 +1434,7 @@ export default function App() {
             highPrice,
             lowPrice,
             previousClose: feed.ohlc?.close > 0 ? feed.ohlc.close : s.previousClose,
+            rsiTimeline: updatedTimeline,
             openCalc: calc.openCalc,
             closeCalc: calc.closeCalc,
             totalCalc: calc.totalCalc,
@@ -1600,6 +1801,38 @@ export default function App() {
           </div>
         )}
 
+        {/* Dhan Token Expired / Disconnected Alert Banner */}
+        {credentials.isConfigured && dhanConnectionStatus.checked && !dhanConnectionStatus.connected && (
+          <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="flex items-start space-x-3">
+              <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+              <div>
+                <h4 className="text-xs sm:text-sm font-bold text-rose-900">
+                  Dhan Data API Disconnected {dhanConnectionStatus.errorCode ? `(${dhanConnectionStatus.errorCode})` : ''}
+                </h4>
+                <p className="text-xs text-rose-700 mt-0.5">
+                  {dhanConnectionStatus.message || 'Your Dhan Access Token is expired or invalid. Update it in Settings to fetch real 15m OHLC candles.'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center space-x-2 shrink-0">
+              <button
+                onClick={() => verifyDhanConnection(credentials)}
+                disabled={dhanConnectionStatus.checking}
+                className="px-3 py-1.5 bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 font-bold text-xs rounded-lg transition-colors cursor-pointer"
+              >
+                {dhanConnectionStatus.checking ? 'Testing...' : 'Re-test Connection'}
+              </button>
+              <button
+                onClick={() => setIsDhanGateOpen(true)}
+                className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-lg shadow-xs transition-colors cursor-pointer"
+              >
+                Update Dhan Token
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Bulk Loading Banner */}
         {isBulkLoading && (
           <div className="p-4 bg-white border border-blue-200/80 rounded-xl shadow-sm flex items-center justify-between">
@@ -1795,6 +2028,12 @@ export default function App() {
             onSelectStockDetail={(s) => setSelectedDetailStock(s)}
             onOpenPositionSizer={(s) => handleOpenPositionSizer(s)}
             onFetchSingleStock={(s) => handleFetchSingleDhan(s)}
+            onFetchAllStocks={handleFetchAllDhan}
+            isBulkLoading={isBulkLoading}
+            dhanConfigured={credentials.isConfigured}
+            dhanConnectionStatus={dhanConnectionStatus}
+            onVerifyDhanConnection={() => verifyDhanConnection(credentials)}
+            onOpenDhanSettings={() => setIsDhanGateOpen(true)}
             activeTimingFilter={activeTimingFilter}
             onClearTimingFilter={() => setActiveTimingFilter({ active: false, date: '', timeSlot: '', qualifyingSymbols: [] })}
           />
