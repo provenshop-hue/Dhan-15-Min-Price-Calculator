@@ -22,7 +22,8 @@ import {
   X,
   CheckCircle2,
   Flame,
-  Target
+  Target,
+  Sparkles
 } from 'lucide-react';
 
 interface HeikinAshiScannerModuleProps {
@@ -36,7 +37,7 @@ interface HeikinAshiScannerModuleProps {
   isLoading?: boolean;
 }
 
-type HaFilterTab = 'ALL_FLIPS' | 'BULLISH_FLIP' | 'BEARISH_FLIP' | 'STRONG_MOMENTUM' | 'CHANGEOVER_SIGNAL' | 'ALL_FETCHED';
+type HaFilterTab = 'ALL_FLIPS' | 'BULLISH_FLIP' | 'BEARISH_FLIP' | 'STRONG_MOMENTUM' | 'CHANGEOVER_SIGNAL' | 'HA_LOW_BREAKOUT' | 'ALL_FETCHED';
 type HaSortBy = 'BREAKOUT_DISTANCE' | 'LATEST_TIME' | 'JUST_FLIPPED' | 'STREAK' | 'SYMBOL';
 type HaTimeframe = '5' | '15' | '60' | 'D';
 
@@ -291,8 +292,9 @@ export const HeikinAshiScannerModule: React.FC<HeikinAshiScannerModuleProps> = (
     const bearFlips = processedStocks.filter((x) => x.analysis.latestFlipType === 'BEARISH_FLIP').length;
     const strongMomentum = processedStocks.filter((x) => x.analysis.currentIsStrong).length;
     const changeoverSignals = processedStocks.filter((x) => x.analysis.hasChangeoverSignal).length;
+    const haLowBreakouts = processedStocks.filter((x) => x.analysis.hasHaLowBreakout).length;
     const allFetched = processedStocks.length;
-    return { allFlips, bullFlips, bearFlips, strongMomentum, changeoverSignals, allFetched };
+    return { allFlips, bullFlips, bearFlips, strongMomentum, changeoverSignals, haLowBreakouts, allFetched };
   }, [processedStocks]);
 
   const filteredItems = useMemo(() => {
@@ -303,6 +305,7 @@ export const HeikinAshiScannerModule: React.FC<HeikinAshiScannerModuleProps> = (
         if (subTab === 'BEARISH_FLIP' && item.analysis.latestFlipType !== 'BEARISH_FLIP') return false;
         if (subTab === 'STRONG_MOMENTUM' && !item.analysis.currentIsStrong) return false;
         if (subTab === 'CHANGEOVER_SIGNAL' && !item.analysis.hasChangeoverSignal) return false;
+        if (subTab === 'HA_LOW_BREAKOUT' && !item.analysis.hasHaLowBreakout) return false;
 
         if (searchTerm.trim()) {
           const q = searchTerm.trim().toLowerCase();
@@ -531,6 +534,18 @@ export const HeikinAshiScannerModule: React.FC<HeikinAshiScannerModuleProps> = (
           >
             <Target className="w-3.5 h-3.5" />
             <span>🎯 Changeover Signal ({counts.changeoverSignals})</span>
+          </button>
+
+          <button
+            onClick={() => setSubTab('HA_LOW_BREAKOUT')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+              subTab === 'HA_LOW_BREAKOUT'
+                ? 'bg-emerald-500 text-slate-950 font-black shadow-lg shadow-emerald-500/30 border border-emerald-300'
+                : 'bg-slate-800/80 text-slate-300 hover:bg-slate-800 border border-slate-700'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>✨ HA Low Breakout ({counts.haLowBreakouts})</span>
           </button>
 
           <button

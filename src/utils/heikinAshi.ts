@@ -63,6 +63,8 @@ export interface HeikinAshiAnalysis {
   confirmationPrice: number;
   breakoutDistancePoints: number;
   breakoutDistancePct: number;
+  hasHaLowBreakout: boolean;
+  haLowBreakoutTime: string;
 }
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
@@ -109,7 +111,9 @@ export function analyzeHeikinAshiTrend(
     confirmationTime: '-',
     confirmationPrice: 0,
     breakoutDistancePoints: 0,
-    breakoutDistancePct: 0
+    breakoutDistancePct: 0,
+    hasHaLowBreakout: false,
+    haLowBreakoutTime: '-'
   };
 
   if (validSession.length === 0) {
@@ -270,6 +274,43 @@ export function analyzeHeikinAshiTrend(
     }
   }
 
+  let hasHaLowBreakout = false;
+  let haLowBreakoutTime = '-';
+
+  for (let i = 1; i < sessionCandles.length; i++) {
+    const c = sessionCandles[i];
+    const prev = sessionCandles[i - 1];
+
+    const isGreen = c.polarity === 'BULLISH';
+    if (!isGreen) continue;
+
+    const priorSlice = sessionCandles.slice(Math.max(0, i - 5), i);
+    const redCount = priorSlice.filter(p => p.polarity === 'BEARISH').length;
+    const prevPredominantlyRed = redCount >= Math.min(3, priorSlice.length);
+
+    const momentumShift = prev.polarity === 'BEARISH' || c.flipType === 'BULLISH_FLIP';
+
+    const bodySize = Math.abs(c.haClose - c.haOpen);
+    const lowerWick = Math.min(c.haOpen, c.haClose) - c.haLow;
+    const rejectionOk = bodySize === 0 ? lowerWick > 0 : lowerWick >= bodySize * 1.5;
+
+    const confirmationOk = c.haClose > prev.haHigh || c.rawClose > prev.rawHigh;
+
+    const volSlice = sessionCandles.slice(Math.max(0, i - 20), i);
+    const avgVol = volSlice.length > 0 ? volSlice.reduce((sum, b) => sum + b.volume, 0) / volSlice.length : c.volume;
+    const rallyStrength = c.volume >= avgVol * 0.90 || avgVol === 0;
+
+    const lookbackSlice = sessionCandles.slice(Math.max(0, i - 20), i);
+    const minLow = lookbackSlice.length > 0 ? Math.min(...lookbackSlice.map(b => b.haLow)) : c.haLow;
+    const isNearLow = c.haLow <= minLow * 1.02;
+
+    if (prevPredominantlyRed && momentumShift && rejectionOk && confirmationOk && rallyStrength && isNearLow) {
+      hasHaLowBreakout = true;
+      haLowBreakoutTime = c.timeStr;
+      break;
+    }
+  }
+
   return {
     hasData: true,
     candles: sessionCandles,
@@ -300,6 +341,8 @@ export function analyzeHeikinAshiTrend(
     confirmationTime,
     confirmationPrice,
     breakoutDistancePoints,
-    breakoutDistancePct
+    breakoutDistancePct,
+    hasHaLowBreakout,
+    haLowBreakoutTime
   };
 }

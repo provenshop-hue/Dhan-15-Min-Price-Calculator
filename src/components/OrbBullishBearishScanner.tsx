@@ -1308,18 +1308,40 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         }
       }
 
-      // 🌅 GAP UP ORB (First 4 15-minute candles did not cross low of the day, signal at 10:15 AM)
+      // 🌅 GAP UP ORB (First 15-min candle open & close strictly above all previous day candles / PDH & previous close, first 4 candles not crossing day low, one retest & bounce, signal at 10:15 AM)
       let hasGapUpOrb = false;
       let gapUpOrbTime = '-';
 
-      if (hasValidOrb && timeline.length >= 4) {
+      if (hasValidOrb && timeline.length >= 4 && prevDayHigh > 0) {
+        const firstCandle = timeline[0];
+        const fcOpen = firstCandle.open ?? open;
+        const fcClose = firstCandle.close ?? close;
+
+        // Strict condition: First 15m candle opens AND closes strictly above previous day high and previous close
+        const first15mStrictAbovePrevDay = fcOpen > prevDayHigh && fcClose > prevDayHigh && (prevClose <= 0 || fcClose > prevClose);
+
         const first4 = timeline.slice(0, 4);
         const refLow = stock.first15mLow || stock.dayLow || (stock.previousClose ? stock.previousClose * 0.99 : 0);
         const notCrossedDayLow = first4.every(c => (c.low ?? c.close) >= refLow * 0.998);
-        const isGapUpDay = (stock.previousClose && stock.openPrice && stock.openPrice > stock.previousClose) || (effectivePctChange >= 0);
         const currentRsi = rsi >= 52;
+
+        let hasRetestAndBounce = false;
+        for (let k = 1; k < first4.length; k++) {
+          const prevC = first4[k - 1];
+          const currC = first4[k];
+          const currLow = currC.low ?? currC.close;
+          const currOpen = currC.open ?? currC.close;
+
+          const retested = currLow <= orbHigh * 1.006 && currLow >= orbHigh * 0.990;
+          const bounced = currC.close > prevC.close && currC.close > currOpen;
+
+          if (retested && bounced) {
+            hasRetestAndBounce = true;
+            break;
+          }
+        }
         
-        if (notCrossedDayLow && isGapUpDay && currentRsi) {
+        if (first15mStrictAbovePrevDay && notCrossedDayLow && hasRetestAndBounce && currentRsi) {
           hasGapUpOrb = true;
           gapUpOrbTime = '10:15 AM';
         }
