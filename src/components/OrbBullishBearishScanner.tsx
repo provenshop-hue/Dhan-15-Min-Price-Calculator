@@ -111,6 +111,7 @@ const determineIsBullForTab = (tab: string, stock: any): boolean => {
     tab === 'strong_bullish_bounce' ||
     tab === 'orb_with_volume' ||
     tab === 'orb_zero_reversal' ||
+    tab === 'gap_up_orb' ||
     tab === 'fully_bullish'
   ) {
     return true;
@@ -185,7 +186,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
   activeTimingFilter,
   onClearTimingFilter
 }) => {
-  const [activeTab, setActiveTab] = useState<'bullish' | 'bearish' | 'super_break_bull' | 'super_break_bear' | 'bullish_pdh_filter' | 'rsi_low' | 'open_low_rsi_break' | 'failed_retest' | 'retested_bounced' | 'immediate_bounce' | 'fully_bullish' | 'hq_breakout' | 'orb_low_bounce' | 'bounce_candle_strength' | 'orb_zero_reversal' | 'bounce_great' | 'lightning_scalp' | 'no_retest' | 'break_and_continue' | 'orb_with_volume' | 'lowest_volume_concept' | 'bounce_and_one_direction' | 'failed_stocks' | 'bounce_after_dip' | 'bounce_after_down' | 'bounce_lower_bb' | 'orb_break_no_reversal' | 'lower_bb_orb_break' | 'super_orb_low_break' | 'nifty_orb_break' | 'priority_bb_break' | 'tiny_wick' | 'orb_rocket_bounce' | 'strong_bullish_bounce' | 'strong_bearish_bounce' | 'extreme_orb_rocket' | 'recent_discovery'>('recent_discovery');
+  const [activeTab, setActiveTab] = useState<'bullish' | 'bearish' | 'super_break_bull' | 'super_break_bear' | 'bullish_pdh_filter' | 'rsi_low' | 'open_low_rsi_break' | 'failed_retest' | 'retested_bounced' | 'immediate_bounce' | 'fully_bullish' | 'hq_breakout' | 'orb_low_bounce' | 'bounce_candle_strength' | 'orb_zero_reversal' | 'bounce_great' | 'lightning_scalp' | 'no_retest' | 'break_and_continue' | 'orb_with_volume' | 'lowest_volume_concept' | 'bounce_and_one_direction' | 'failed_stocks' | 'bounce_after_dip' | 'bounce_after_down' | 'bounce_lower_bb' | 'orb_break_no_reversal' | 'lower_bb_orb_break' | 'super_orb_low_break' | 'nifty_orb_break' | 'priority_bb_break' | 'tiny_wick' | 'orb_rocket_bounce' | 'strong_bullish_bounce' | 'strong_bearish_bounce' | 'extreme_orb_rocket' | 'gap_up_orb' | 'recent_discovery'>('recent_discovery');
   const [searchTerm, setSearchTerm] = useState('');
   const [sortBy, setSortBy] = useState<'BREAK_PCT' | 'LOWER_BREAK_PCT' | 'JUST_HIT' | 'HEIGHT_PCT' | 'SYMBOL'>('BREAK_PCT');
   const [shallITakeThisStock, setShallITakeThisStock] = useState<StockCalculated | null>(null);
@@ -1298,11 +1299,28 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
 
           const isBearishCandle = firstCandle.close < fOpen;
 
-          if (fRsi >= 60 && isBearishCandle && bodyPct <= 25 && upperWickPct >= 40 && lowerWickPct <= 20) {
+          if (fRsi >= 52 && isBearishCandle && bodyPct <= 25 && upperWickPct >= 40 && lowerWickPct <= 20) {
             hasTinyWick = true;
             tinyWickTime = '9:30 AM'; // Completion time of the opening 09:15-09:30 AM 15m candle
             tinyWickRsi = Math.round(fRsi * 10) / 10;
           }
+        }
+      }
+
+      // 🌅 GAP UP ORB (First 4 15-minute candles did not cross low of the day, signal at 10:15 AM)
+      let hasGapUpOrb = false;
+      let gapUpOrbTime = '-';
+
+      if (hasValidOrb && timeline.length >= 4) {
+        const first4 = timeline.slice(0, 4);
+        const refLow = stock.first15mLow || stock.dayLow || (stock.previousClose ? stock.previousClose * 0.99 : 0);
+        const notCrossedDayLow = first4.every(c => (c.low ?? c.close) >= refLow * 0.998);
+        const isGapUpDay = (stock.previousClose && stock.openPrice && stock.openPrice > stock.previousClose) || (effectivePctChange >= 0);
+        const currentRsi = rsi >= 52;
+        
+        if (notCrossedDayLow && isGapUpDay && currentRsi) {
+          hasGapUpOrb = true;
+          gapUpOrbTime = '10:15 AM';
         }
       }
 
@@ -1952,12 +1970,16 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         hasStrongBearishBounce ||
         hasSuperOrbLowBreak ||
         hasNiftyOrbBreak ||
-        hasPriorityBbBreak
+        hasPriorityBbBreak ||
+        hasGapUpOrb
       );
 
       if (isSuperBreakBullish || isSuperBreakBearish) {
         discoveryLabel = isSuperBreakBullish ? 'Super Break (Bullish)' : 'Super Break (Bearish)';
         triggerTimeStr = superBreakTime || orbBreakTime;
+      } else if (hasGapUpOrb) {
+        discoveryLabel = 'Gap Up ORB (10:15 AM)';
+        triggerTimeStr = gapUpOrbTime;
       } else if (hasNiftyOrbBreak) {
         discoveryLabel = niftyOrbDirection === 'BULLISH' ? 'Nifty ORB Break (Bullish)' : 'Nifty ORB Break (Bearish)';
         triggerTimeStr = niftyOrbBreakTime !== '-' ? niftyOrbBreakTime : orbBreakTime;
@@ -2259,6 +2281,8 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         superOrbLowOpeningHigh,
         superOrbLowOpeningLow,
         superOrbLowOpeningClose,
+        hasGapUpOrb,
+        gapUpOrbTime: capTimeAtCurrentClock(gapUpOrbTime, sessionDateStr),
         hasNiftyOrbBreak,
         niftyOrbDirection,
         niftyOrbBreakTime: capTimeAtCurrentClock(niftyOrbBreakTime, sessionDateStr),
@@ -2281,6 +2305,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           { name: 'Break & Continue', passed: hasBreakAndContinue },
           { name: 'Lower BB Level Bounce', passed: hasBounceLowerBb },
           { name: 'Tiny Wick Pattern', passed: hasTinyWick },
+          { name: 'Gap Up ORB (10:15 AM)', passed: hasGapUpOrb },
           { name: 'Strong Bullish Bounce', passed: hasStrongBullishBounce },
           { name: 'Strong Bearish Bounce', passed: hasStrongBearishBounce },
           { name: 'SUPER ORB Low Break', passed: hasSuperOrbLowBreak },
@@ -2353,9 +2378,25 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       if (activeTab === 'bounce_after_down' && !s.hasBounceAfterDown) return false;
       if (activeTab === 'bounce_lower_bb' && !s.hasBounceLowerBb) return false;
       if (activeTab === 'orb_break_no_reversal' && !s.hasOrbBreakNoReversal) return false;
-      if (activeTab === 'lower_bb_orb_break' && !s.hasLowerBbOrbBreak) return false;
+      if (activeTab === 'lower_bb_orb_break') {
+        if (!s.hasLowerBbOrbBreak) return false;
+        const parseMins = (timeStr?: string): number => {
+          if (!timeStr || timeStr === '-') return 0;
+          const match = String(timeStr).match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?/i);
+          if (!match) return 0;
+          let h = parseInt(match[1], 10);
+          const min = parseInt(match[2], 10);
+          if (isNaN(h) || isNaN(min)) return 0;
+          const ampm = (match[3] || '').toUpperCase();
+          if (ampm === 'PM' && h < 12) h += 12;
+          if (ampm === 'AM' && h === 12) h = 0;
+          return h * 60 + min;
+        };
+        if (parseMins(s.lowerBbOrbBreakTime) > 630) return false;
+      }
       if (activeTab === 'priority_bb_break' && !s.hasPriorityBbBreak) return false;
       if (activeTab === 'tiny_wick' && !s.hasTinyWick) return false;
+      if (activeTab === 'gap_up_orb' && !s.hasGapUpOrb) return false;
       if (activeTab === 'strong_bullish_bounce' && !s.hasStrongBullishBounce) return false;
       if (activeTab === 'strong_bearish_bounce' && !s.hasStrongBearishBounce) return false;
       if (activeTab === 'super_orb_low_break' && !s.hasSuperOrbLowBreak) return false;
@@ -2399,52 +2440,23 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       return true;
     }).sort((a, b) => {
       if (activeTab === 'lower_bb_orb_break') {
-        const isOpenLowStock = (st: StockCalculated) => {
-          const sAny = st as any;
-          const o = Number(sAny.openPrice || 0);
-          const l = Number(sAny.lowPrice || 0);
-          const exactOpenLow = o > 0 && l > 0 && Math.abs(o - l) <= 0.005;
-          return Boolean(sAny.isOpenEqualLow || exactOpenLow);
+        const parseBreakMins = (timeStr?: string): number => {
+          if (!timeStr || timeStr === '-') return 9999;
+          const match = String(timeStr).match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?/i);
+          if (!match) return 9999;
+          let h = parseInt(match[1], 10);
+          const m = parseInt(match[2], 10);
+          if (isNaN(h) || isNaN(m)) return 9999;
+          const ampm = (match[3] || '').toUpperCase();
+          if (ampm === 'PM' && h < 12) h += 12;
+          if (ampm === 'AM' && h === 12) h = 0;
+          return h * 60 + m;
         };
 
-        const openLowA = isOpenLowStock(a);
-        const openLowB = isOpenLowStock(b);
-        if (openLowA !== openLowB) {
-          return openLowB ? 1 : -1;
-        }
-
-        const getSuperOrbScore = (st: StockCalculated) => {
-          const sAny = st as any;
-          const vol = sAny.volumeRatio || 1.0;
-          const rsi = sAny.rsi || 50;
-          const highP = sAny.highPrice || sAny.closePrice || 100;
-          const lowP = sAny.lowPrice || sAny.openPrice || 100;
-          const prevC = sAny.previousClose || sAny.openPrice || 100;
-
-          const pivot = (highP + lowP + prevC) / 3;
-          const r1 = (2 * pivot) - lowP;
-          const crossesR1 =
-            sAny.lowerBbR1Status === 'Crossed R1' ||
-            highP >= r1 ||
-            (sAny.rsiTimeline && sAny.rsiTimeline.some((pt: any) => pt.high >= r1));
-
-          const volumeOk = vol >= 1.5;
-          const rsi69Ok = rsi >= 69 && rsi <= 76;
-
-          let score = 0;
-          if (crossesR1) score += 50;
-          if (volumeOk && rsi69Ok) score += 40;
-          if (rsi69Ok) score += 20;
-          if (volumeOk) score += 15;
-          if (rsi >= 69 && rsi <= 76) score += 10;
-
-          return score;
-        };
-
-        const scoreA = getSuperOrbScore(a);
-        const scoreB = getSuperOrbScore(b);
-        if (scoreA !== scoreB) {
-          return scoreB - scoreA;
+        const timeA = parseBreakMins((a as any).lowerBbOrbBreakTime);
+        const timeB = parseBreakMins((b as any).lowerBbOrbBreakTime);
+        if (timeA !== timeB) {
+          return timeA - timeB; // Earliest breakout time first (9:30 AM -> 3:00 PM)
         }
         return (b.volumeRatio || 1) - (a.volumeRatio || 1);
       }
@@ -2556,6 +2568,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
   const orbBreakNoReversalCount = processedOrbStocks.filter(s => s.hasOrbBreakNoReversal).length;
   const lowerBbOrbBreakCount = processedOrbStocks.filter(s => s.hasLowerBbOrbBreak).length;
   const tinyWickCount = processedOrbStocks.filter(s => s.hasTinyWick).length;
+  const gapUpOrbCount = processedOrbStocks.filter(s => s.hasGapUpOrb).length;
   const priorityBbBreakCount = processedOrbStocks.filter(s => s.hasPriorityBbBreak).length;
   const orbRocketBounceCount = processedOrbStocks.filter(s => s.hasOrbRocketBounce).length;
   const strongBullishBounceCount = processedOrbStocks.filter(s => s.hasStrongBullishBounce).length;
@@ -2781,6 +2794,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
               { id: 'lower_bb_orb_break', label: `🚀 Super ORB Break (${lowerBbOrbBreakCount})`, icon: Zap, color: 'text-amber-300', activeClass: 'bg-amber-600 text-slate-950 font-black shadow-lg shadow-amber-500/40 border border-amber-300' },
               { id: 'super_orb_low_break', label: `💥 SUPER ORB Low Break (${superOrbLowBreakCount})`, icon: TrendingDown, color: 'text-rose-300', activeClass: 'bg-rose-600 text-white font-black shadow-lg shadow-rose-500/40 border border-rose-400' },
               { id: 'tiny_wick', label: `🕯️ Tiny Wick (${tinyWickCount})`, icon: Sparkles, color: 'text-amber-300', activeClass: 'bg-amber-600 text-white font-black shadow-lg shadow-amber-500/30 border border-amber-400' },
+              { id: 'gap_up_orb', label: `🌅 Gap Up ORB (${gapUpOrbCount})`, icon: Sparkles, color: 'text-amber-300', activeClass: 'bg-amber-500 text-slate-950 font-black shadow-lg shadow-amber-500/40 border border-amber-300' },
               { id: 'priority_bb_break', label: `⭐ Priority BB Break (${priorityBbBreakCount})`, icon: Zap, color: 'text-amber-300', activeClass: 'bg-amber-600 text-slate-950 font-black shadow-lg shadow-amber-500/40 border border-amber-300' },
               { id: 'orb_rocket_bounce', label: `🚀 ORB Rocket Bounce (${orbRocketBounceCount})`, icon: Sparkles, color: 'text-purple-300', activeClass: 'bg-purple-600 text-white font-black shadow-lg shadow-purple-600/30 border border-purple-500' },
 

@@ -12,6 +12,7 @@ import {
   queryFiiDiiWithAiChat,
   runFiiDiiHistoricalBacktest,
 } from './serverFiiDii.js';
+import { analyzeHeikinAshiTrend, HeikinAshiInputBar } from './utils/heikinAshi.js';
 
 // Helper to parse IST Date (YYYY-MM-DD) and hours & minutes from Epoch / Unix timestamp or formatted string using Asia/Kolkata timezone
 function getISTDateTime(tsVal: any): { dateStr: string; hours: number; minutes: number } | null {
@@ -3092,6 +3093,243 @@ Return ONLY a JSON array of objects with this schema:
         success: false,
         gateStatus: getIstGateStatus(),
         error: err?.message || 'Failed to analyze collective FII/DII trend.',
+      });
+    }
+  });
+
+  // API Route: Multi-Timeframe Heikin-Ashi Trend Change Scanner via Dhan Data API (5m, 15m, 60m, Daily)
+  apiRouter.post('/dhan/heikin-ashi-candles', async (req, res) => {
+    try {
+      let {
+        clientId,
+        accessToken,
+        symbol,
+        securityId,
+        exchangeSegment: reqSegment,
+        date,
+        timeframe = '15'
+      } = req.body || {};
+
+      const globalSettings = loadGlobalSettings();
+      if (!clientId && globalSettings.dhanCredentials?.clientId) {
+        clientId = globalSettings.dhanCredentials.clientId;
+      }
+      if (!accessToken && globalSettings.dhanCredentials?.accessToken) {
+        accessToken = globalSettings.dhanCredentials.accessToken;
+      }
+      if (!clientId && process.env.DHAN_CLIENT_ID) {
+        clientId = process.env.DHAN_CLIENT_ID;
+      }
+      if (!accessToken && process.env.DHAN_ACCESS_TOKEN) {
+        accessToken = process.env.DHAN_ACCESS_TOKEN;
+      }
+
+      if (!clientId || !accessToken) {
+        return res.status(400).json({
+          success: false,
+          error: 'Missing Dhan credentials. Please configure Client ID and Access Token in Dhan Settings.'
+        });
+      }
+
+      if (!securityId && !symbol) {
+        return res.status(400).json({
+          success: false,
+          error: 'Missing stock symbol or securityId.'
+        });
+      }
+
+      let secId = securityId;
+      if ((!secId || secId === 'undefined' || secId === 'null') && symbol) {
+        secId = getDhanSecurityId(symbol);
+      }
+      if (!secId) {
+        return res.status(400).json({
+          success: false,
+          error: `Could not resolve Dhan Security ID for symbol "${symbol}".`
+        });
+      }
+
+      const isIndex = isIndexSymbol(symbol || '');
+      const exchangeSegment = isIndex ? 'IDX_I' : (reqSegment || 'NSE_EQ');
+      const instrument = isIndex ? 'INDEX' : (exchangeSegment === 'NSE_FNO' ? 'FUTSTK' : 'EQUITY');
+
+      const todayIst = (() => {
+        try {
+          return new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Kolkata',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit'
+          }).format(new Date());
+        } catch {
+          return new Date(Date.now() + 19800 * 1000).toISOString().split('T')[0];
+        }
+      })();
+
+      const targetDate = date || todayIst;
+      const tfNormalized = ['5', '15', '60', 'D'].includes(String(timeframe).toUpperCase())
+        ? String(timeframe).toUpperCase()
+        : '15';
+
+      const headers = {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        'client-id': clientId,
+        'access-token': accessToken
+      };
+
+      const toDt = new Date(targetDate);
+      const fromDt = new Date(toDt);
+      fromDt.setDate(fromDt.getDate() - (tfNormalized === 'D' ? 95 : 10));
+      const fromDateStr = fromDt.toISOString().split('T')[0];
+
+      const dhanUrl =
+        tfNormalized === 'D'
+          ? 'https://api.dhan.co/v2/charts/historical'
+          : 'https://api.dhan.co/v2/charts/intraday';
+
+      const dhanPayload =
+        tfNormalized === 'D'
+          ? {
+              securityId: String(secId),
+              exchangeSegment,
+              instrument,
+              expiryCode: 0,
+              fromDate: fromDateStr,
+              toDate: targetDate
+            }
+          : {
+              securityId: String(secId),
+              exchangeSegment,
+              instrument,
+              instrumentType: instrument,
+              fromDate: fromDateStr,
+              toDate: targetDate,
+              interval: tfNormalized
+            };
+
+      const resp = await fetch(dhanUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(dhanPayload),
+        signal: AbortSignal.timeout(12000)
+      });
+
+      const rawData = await resp.json().catch(() => null);
+      const dhanErrMsg = String(
+        rawData?.errorMessage || rawData?.remarks || rawData?.message || rawData?.error || ''
+      );
+      const isAuthFail =
+        resp.status === 401 ||
+        resp.status === 403 ||
+        rawData?.errorCode === 'DH-901' ||
+        rawData?.errorType === 'Invalid_Authentication' ||
+        /token|client|invalid_auth|unauthoriz|expired/i.test(dhanErrMsg);
+
+      if (isAuthFail) {
+        return res.status(401).json({
+          success: false,
+          authError: true,
+          errorCode: rawData?.errorCode || 'DH-901',
+          error: dhanErrMsg || 'Invalid or expired Dhan Client ID / Access Token.'
+        });
+      }
+
+      if (resp.status === 429) {
+        return res.status(429).json({
+          success: false,
+          error: dhanErrMsg || 'Dhan API rate limit (429). Please retry in a few seconds.'
+        });
+      }
+
+      const opens: any[] = Array.isArray(rawData?.open) ? rawData.open : [];
+      if (!resp.ok || opens.length === 0) {
+        return res.status(resp.status >= 400 ? resp.status : 404).json({
+          success: false,
+          error: dhanErrMsg || `No ${tfNormalized === 'D' ? 'Daily' : `${tfNormalized}m`} candle data returned from Dhan API for ${symbol || secId}.`
+        });
+      }
+
+      const timestamps = rawData.start_time || rawData.timestamp || rawData.t || rawData.time || [];
+      const barMap = new Map<string, HeikinAshiInputBar & { sortKey: number }>();
+
+      for (let i = 0; i < opens.length; i++) {
+        const o = Number(opens[i]) || 0;
+        const h = Number(rawData.high?.[i]) || 0;
+        const l = Number(rawData.low?.[i]) || 0;
+        const c = Number(rawData.close?.[i]) || 0;
+        const v = Number(rawData.volume?.[i] ?? rawData.v?.[i] ?? rawData.vol?.[i]) || 0;
+        if (o <= 0 || h <= 0 || l <= 0 || c <= 0) continue;
+
+        const parsed = getISTDateTime(timestamps?.[i]);
+        if (!parsed) continue;
+
+        if (tfNormalized !== 'D') {
+          const minsOfDay = parsed.hours * 60 + parsed.minutes;
+          if (minsOfDay < 9 * 60 + 15 || minsOfDay > 15 * 60 + 29) continue;
+        }
+
+        const ampm = parsed.hours >= 12 ? 'PM' : 'AM';
+        const displayH = parsed.hours % 12 === 0 ? 12 : parsed.hours % 12;
+        const displayM = parsed.minutes < 10 ? `0${parsed.minutes}` : parsed.minutes;
+        const timeStr = tfNormalized === 'D' ? parsed.dateStr : `${displayH}:${displayM} ${ampm}`;
+        const key = tfNormalized === 'D'
+          ? parsed.dateStr
+          : `${parsed.dateStr || targetDate}_${String(parsed.hours).padStart(2, '0')}:${String(parsed.minutes).padStart(2, '0')}`;
+        const sortNum = Number(timestamps?.[i]);
+
+        barMap.set(key, {
+          timeStr,
+          dateStr: parsed.dateStr || targetDate,
+          open: Math.round(o * 100) / 100,
+          high: Math.round(Math.max(h, o, c) * 100) / 100,
+          low: Math.round(Math.min(l, o, c) * 100) / 100,
+          close: Math.round(c * 100) / 100,
+          volume: Math.max(0, Math.round(v)),
+          sortKey: Number.isFinite(sortNum) && sortNum > 0 ? sortNum : i
+        });
+      }
+
+      const sortedBars = Array.from(barMap.values()).sort((a, b) => {
+        if ((a.dateStr || '') !== (b.dateStr || '')) {
+          return (a.dateStr || '').localeCompare(b.dateStr || '');
+        }
+        return a.sortKey - b.sortKey;
+      });
+
+      let priorBars: HeikinAshiInputBar[] = [];
+      let sessionBars: HeikinAshiInputBar[] = [];
+
+      if (tfNormalized === 'D') {
+        const splitIdx = Math.max(0, sortedBars.length - 25);
+        priorBars = sortedBars.slice(0, splitIdx);
+        sessionBars = sortedBars.slice(splitIdx);
+      } else {
+        priorBars = sortedBars.filter((b) => (b.dateStr || '') < targetDate);
+        sessionBars = sortedBars.filter((b) => (b.dateStr || '') === targetDate);
+        if (sessionBars.length === 0) {
+          return res.status(404).json({
+            success: false,
+            error: `No ${tfNormalized}m Dhan candle data found for exact date "${targetDate}". Try selecting an active NSE trading date.`
+          });
+        }
+      }
+
+      const analysis = analyzeHeikinAshiTrend(sessionBars, priorBars);
+
+      return res.json({
+        success: true,
+        symbol: symbol || String(secId),
+        securityId: String(secId),
+        exchangeSegment,
+        timeframe: tfNormalized,
+        date: targetDate,
+        analysis
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: err?.message || 'Failed to compute Heikin-Ashi trend from Dhan Data API.'
       });
     }
   });

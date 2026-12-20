@@ -129,7 +129,7 @@ export function evaluateSuperOrbBreak({
     lowerBbR1Status: ''
   };
 
-  if (!stock.rsiTimeline || stock.rsiTimeline.length < 2 || !isBullishQualified || orbHigh <= 0 || orbLow <= 0) {
+  if (!stock.rsiTimeline || stock.rsiTimeline.length < 2 || orbHigh <= 0 || orbLow <= 0) {
     return emptyResult;
   }
 
@@ -139,25 +139,24 @@ export function evaluateSuperOrbBreak({
       ? formatMinutes15(Math.min(915, Math.floor(effectiveIstMins / 15) * 15))
       : snapTimeStrTo15(fallbackTimeStr) || snapTimeStrTo15(currentIstTimeStr) || '9:30 AM';
 
-  // Must be strictly past the 09:15–09:30 AM first candle AND have post-first candle(s)
   const hasPost930Data =
     stock.rsiTimeline.length >= 2 && (!isTodaySession || effectiveIstMins >= 570);
   if (!hasPost930Data) {
     return emptyResult;
   }
 
-  // Canonical ORB Break: strictly after the first candle (i >= 1), candle breaks AND closes strictly above ORB High
-  let firstOrbBreakIdx = -1;
-  for (let i = 1; i < stock.rsiTimeline.length; i++) {
-    if (stock.rsiTimeline[i].close > orbHigh) {
-      firstOrbBreakIdx = i;
-      break;
-    }
-  }
-  if (firstOrbBreakIdx === -1) {
+  // 1. Bullish ORB Qualified: Price at or above ORB High, positive day change, green day candle, current RSI >= 55, price above VWAP
+  const currentRsi = stock.rsi ?? stock.rsiTimeline[stock.rsiTimeline.length - 1]?.rsi ?? 0;
+  const vwapVal = stock.vwap ?? 0;
+  const isPositiveDay = close > open;
+  const isAboveVwap = vwapVal <= 0 || close >= vwapVal;
+  const bullishOrbQualified = close >= orbHigh && isPositiveDay && currentRsi >= 55 && isAboveVwap;
+
+  if (!bullishOrbQualified) {
     return emptyResult;
   }
 
+  // 2. Green 1st 15-Minute Candle: Opening 15m candle closed bullish (Close > Open)
   const firstCandle = stock.rsiTimeline[0];
   const fOpen = firstCandle.open !== undefined ? firstCandle.open : open;
   const fHigh = firstCandle.high !== undefined ? firstCandle.high : Math.max(fOpen, firstCandle.close);
@@ -165,84 +164,88 @@ export function evaluateSuperOrbBreak({
   const fClose = firstCandle.close;
   const fRsi = firstCandle.rsi || 0;
 
-  const isStrictlyBullishOpening = fClose > fOpen;
-  const volumeRatio = stock.volumeRatio !== undefined && stock.volumeRatio !== null ? stock.volumeRatio : 1.5;
-  const goodVolume = volumeRatio >= 1.2;
+  const greenFirstCandle = fClose > fOpen;
+  if (!greenFirstCandle) {
+    return emptyResult;
+  }
 
-  // Lower wick must touch and bounce back from the ORB Low line on a post-first 15m bar (or opening wick touch followed by post-9:30 close > orbHigh)
-  const touchedVia15m = stock.rsiTimeline.slice(1).some((pt, idxOffset) => {
-    const ptOpen = pt.open !== undefined ? pt.open : pt.close;
-    const ptLow = pt.low !== undefined ? pt.low : Math.min(ptOpen, pt.close);
-    const bodyBottom = Math.min(ptOpen, pt.close);
-    const hasLowerWick = bodyBottom > ptLow;
-    const touchedOrbLow = ptLow <= orbLow * 1.006 && ptLow >= orbLow * 0.990;
-    const nextPt = stock.rsiTimeline![idxOffset + 2];
-    const bouncedBack =
-      (pt.close > orbLow && pt.close > ptLow && bodyBottom >= orbLow * 0.997) ||
-      (nextPt ? (nextPt.close > pt.close && nextPt.close > orbLow) : (close > pt.close && close > orbLow));
-    return hasLowerWick && touchedOrbLow && bouncedBack;
-  });
+  // 3. Lower Bollinger Band & Lower-Half ORB:
+  // Opening 15m candle's low sits near or above Lower BB (between 92% of Lower BB and up to Middle BB / 103% of Lower BB)
+  // ORB Low is in the lower half (<= 101% of Middle BB)
+  const lowerBb = firstCandle.bollingerLower ?? stock.bollingerLower ?? 0;
+  const middleBb = firstCandle.bollingerMiddle ?? stock.bollingerMiddle ?? (lowerBb > 0 ? lowerBb * 1.03 : (orbHigh + orbLow) / 2);
 
-  const fBodyBottom = Math.min(fOpen, fClose);
-  const openingWickBounceAfterPostBreak =
-    breakPctAbove > 0.20 &&
-    fLow <= orbLow * 1.006 &&
-    fBodyBottom > fLow &&
-    fClose > orbLow;
+  const openingLowNearLowerBb = lowerBb > 0 && fLow >= lowerBb * 0.92 && fLow <= (middleBb > 0 ? middleBb * 1.03 : lowerBb * 1.05);
+  const orbLowInLowerHalf = middleBb > 0 && orbLow <= middleBb * 1.01;
+  const lowerBbAndLowerHalfOk = lowerBb > 0 && openingLowNearLowerBb && orbLowInLowerHalf;
 
-  const lowerWickTouchedAndBouncedOrbLow = touchedVia15m || openingWickBounceAfterPostBreak;
+  if (!lowerBbAndLowerHalfOk) {
+    return emptyResult;
+  }
 
-  // Opening 15m candle RSI must be minimum 69 and maximum 76
-  const openingRsiOk = fRsi >= 69 && fRsi <= 76;
-
-  // Must cross or be close to R1 Pivot Point (within 0.5% below R1 or crossed R1)
-  const prevCForR1 = stock.previousClose || open * 0.995;
-  const pivotForR1 = (high + low + prevCForR1) / 3;
-  const r1Level = (2 * pivotForR1) - low;
-  const crossedR1 =
-    high >= r1Level ||
-    close >= r1Level ||
-    stock.rsiTimeline.some((pt) => (pt.high !== undefined ? pt.high >= r1Level : false) || pt.close >= r1Level);
-  const closeToR1 =
-    close >= r1Level * 0.995 ||
-    high >= r1Level * 0.995 ||
-    stock.rsiTimeline.some((pt) => (pt.high !== undefined ? pt.high >= r1Level * 0.995 : false) || pt.close >= r1Level * 0.995);
-  const r1Ok = crossedR1 || closeToR1;
-
-  // Detect > 0.20% break-and-close above ORB High on a 15m bar at or after firstOrbBreakIdx
-  let fifteenMinBreakTime = '';
-  for (let i = firstOrbBreakIdx; i < stock.rsiTimeline.length; i++) {
-    const pt = stock.rsiTimeline[i];
-    const isLast = i === stock.rsiTimeline.length - 1;
-    const candleEndClose = isLast && close > pt.close ? close : pt.close;
-    const candleClosedAbove020 = ((candleEndClose - orbHigh) / orbHigh) * 100 > 0.20;
-
-    if (candleClosedAbove020) {
-      fifteenMinBreakTime = snapTimeStrTo15(pt.timeStr) || active15mSlot;
+  // 4. ORB Breakout Confirmed: At least one 15m candle closed at or above ORB High
+  let firstOrbBreakIdx = -1;
+  for (let i = 1; i < stock.rsiTimeline.length; i++) {
+    if (stock.rsiTimeline[i].close >= orbHigh) {
+      firstOrbBreakIdx = i;
       break;
     }
   }
-
-  if (
-    fifteenMinBreakTime &&
-    isStrictlyBullishOpening &&
-    goodVolume &&
-    lowerWickTouchedAndBouncedOrbLow &&
-    openingRsiOk &&
-    r1Ok
-  ) {
-    return {
-      hasLowerBbOrbBreak: true,
-      lowerBbOrbBreakTime: fifteenMinBreakTime,
-      lowerBbOpeningRsi: Math.round(fRsi * 10) / 10,
-      lowerBbOpeningOpen: fOpen,
-      lowerBbOpeningHigh: fHigh,
-      lowerBbOpeningLow: fLow,
-      lowerBbOpeningClose: fClose,
-      lowerBbR1Level: Math.round(r1Level * 100) / 100,
-      lowerBbR1Status: crossedR1 ? 'Crossed R1' : 'Close to R1'
-    };
+  const breakoutConfirmed = firstOrbBreakIdx !== -1 || close >= orbHigh;
+  if (!breakoutConfirmed) {
+    return emptyResult;
   }
 
-  return emptyResult;
+  // 5. Volume: Volume ratio >= 1.2x
+  const volumeRatio = stock.volumeRatio !== undefined && stock.volumeRatio !== null ? stock.volumeRatio : 1.5;
+  const volumeOk = volumeRatio >= 1.2;
+  if (!volumeOk) {
+    return emptyResult;
+  }
+
+  // 6. RSI Threshold: Opening candle RSI >= 55, or breakout candle RSI >= 62, or current RSI >= 63
+  const breakoutRsi = firstOrbBreakIdx !== -1 && stock.rsiTimeline[firstOrbBreakIdx] ? stock.rsiTimeline[firstOrbBreakIdx].rsi : currentRsi;
+  const rsiThresholdOk = fRsi >= 55 || breakoutRsi >= 62 || currentRsi >= 63;
+  if (!rsiThresholdOk) {
+    return emptyResult;
+  }
+
+  let fifteenMinBreakTime = active15mSlot;
+  if (firstOrbBreakIdx !== -1) {
+    fifteenMinBreakTime = snapTimeStrTo15(stock.rsiTimeline[firstOrbBreakIdx].timeStr) || active15mSlot;
+  }
+
+  // Do not show stocks that break ORB after 10:30 AM (10:30 AM = 630 minutes from midnight)
+  const parseTimeStrToMins = (timeStr?: string): number => {
+    if (!timeStr || timeStr === '-') return 9999;
+    const match = String(timeStr).match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?/i);
+    if (!match) return 9999;
+    let h = parseInt(match[1], 10);
+    const m = parseInt(match[2], 10);
+    if (isNaN(h) || isNaN(m)) return 9999;
+    const ampm = (match[3] || '').toUpperCase();
+    if (ampm === 'PM' && h < 12) h += 12;
+    if (ampm === 'AM' && h === 12) h = 0;
+    return h * 60 + m;
+  };
+
+  if (parseTimeStrToMins(fifteenMinBreakTime) > 630) {
+    return emptyResult;
+  }
+
+  const prevCForR1 = stock.previousClose || open * 0.995;
+  const pivotForR1 = (high + low + prevCForR1) / 3;
+  const r1Level = (2 * pivotForR1) - low;
+
+  return {
+    hasLowerBbOrbBreak: true,
+    lowerBbOrbBreakTime: fifteenMinBreakTime,
+    lowerBbOpeningRsi: Math.round(fRsi * 10) / 10,
+    lowerBbOpeningOpen: fOpen,
+    lowerBbOpeningHigh: fHigh,
+    lowerBbOpeningLow: fLow,
+    lowerBbOpeningClose: fClose,
+    lowerBbR1Level: Math.round(r1Level * 100) / 100,
+    lowerBbR1Status: 'Confirmed'
+  };
 }

@@ -707,6 +707,38 @@ function computeNiftyEma20Map(
   return out;
 }
 
+let nseCookieCache: string | null = null;
+let nseCookieFetchTime = 0;
+
+async function getNseSessionCookies(): Promise<string> {
+  const now = Date.now();
+  if (nseCookieCache && now - nseCookieFetchTime < 15 * 60 * 1000) {
+    return nseCookieCache;
+  }
+  try {
+    const res = await fetch('https://www.nseindia.com/', {
+      headers: {
+        'User-Agent': BROWSER_UA,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+      signal: AbortSignal.timeout(6000),
+    });
+    const setCookie = res.headers.get('set-cookie');
+    if (setCookie) {
+      const cookies = setCookie.split(',').map((c) => c.split(';')[0].trim()).join('; ');
+      if (cookies) {
+        nseCookieCache = cookies;
+        nseCookieFetchTime = now;
+        return cookies;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return nseCookieCache || '';
+}
+
 async function fetchNseParticipantOiForDate(isoDate: string): Promise<FiiParticipantOiMetrics | null> {
   if (participantOiCache.has(isoDate)) {
     return participantOiCache.get(isoDate) ?? null;
@@ -717,6 +749,8 @@ async function fetchNseParticipantOiForDate(isoDate: string): Promise<FiiPartici
   const [y, m, d] = parts;
   const ddmmyyyy = `${d}${m}${y}`;
 
+  const cookies = await getNseSessionCookies();
+
   const urls = [
     `https://nsearchives.nseindia.com/content/nsccl/fao_participant_oi_${ddmmyyyy}.csv`,
     `https://archives.nseindia.com/content/nsccl/fao_participant_oi_${ddmmyyyy}.csv`,
@@ -726,8 +760,13 @@ async function fetchNseParticipantOiForDate(isoDate: string): Promise<FiiPartici
   for (const url of urls) {
     try {
       const res = await fetch(url, {
-        headers: { 'User-Agent': BROWSER_UA, Accept: 'text/csv,text/plain,*/*' },
-        signal: AbortSignal.timeout(4000),
+        headers: {
+          'User-Agent': BROWSER_UA,
+          Accept: 'text/csv,text/plain,*/*',
+          Referer: 'https://www.nseindia.com/',
+          ...(cookies ? { Cookie: cookies } : {}),
+        },
+        signal: AbortSignal.timeout(6000),
       });
       if (res.status === 404) {
         saw404 = true;
@@ -745,7 +784,6 @@ async function fetchNseParticipantOiForDate(isoDate: string): Promise<FiiPartici
     }
   }
 
-  // Only cache misses for older settled dates (holidays) so today's evening file can still resolve once published
   if (saw404) {
     const todayIso = getIstGateStatus().istDate;
     if (isoDate < addDaysIso(todayIso, -2)) {
@@ -772,6 +810,11 @@ async function enrichRowsWithParticipantOi(rows: MergedInstitutionalRow[]): Prom
           row.fiiNetOptionsBias = oi.fiiNetOptionsBias;
           row.clientNetIndexFutures = oi.clientNetIndexFutures;
           row.fiiVsClientFuturesSpread = oi.fiiVsClientFuturesSpread;
+        } else {
+          row.fiiLongShortRatio = null;
+          row.fiiLongRatioPct = null;
+          row.fiiIndexFutureLong = null;
+          row.fiiIndexFutureShort = null;
         }
       })
     );
@@ -867,7 +910,10 @@ async function fetchNseFiiDerivativesForDate(isoDate: string): Promise<{
   for (const url of urls) {
     try {
       const res = await fetch(url, {
-        headers: { 'User-Agent': BROWSER_UA },
+        headers: {
+          'User-Agent': BROWSER_UA,
+          Referer: 'https://www.nseindia.com/',
+        },
         signal: AbortSignal.timeout(8000),
       });
       if (!res.ok) continue;

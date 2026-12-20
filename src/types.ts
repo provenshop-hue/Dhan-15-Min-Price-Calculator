@@ -115,6 +115,8 @@ export interface StockCalculated {
   hasTinyWick?: boolean;
   tinyWickTime?: string;
   tinyWickRsi?: number;
+  hasGapUpOrb?: boolean;
+  gapUpOrbTime?: string;
   hasOrbRocketBounce?: boolean;
   orbRocketBounceTime?: string;
   hasStrongBullishBounce?: boolean;
@@ -1309,10 +1311,12 @@ export type DashboardTab =
   | 'followed_stocks'
   | 'cpr_scanner'
   | 'super_trend_color_change'
+  | 'heikin_ashi'
   | 'pdh_pdl'
   | 'killswitch'
   | 'ai_backtester'
-  | 'fii_dii_prediction';
+  | 'fii_dii_prediction'
+  | 'bullish_stocks';
 
 
 

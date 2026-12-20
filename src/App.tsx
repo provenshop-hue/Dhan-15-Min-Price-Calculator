@@ -32,10 +32,12 @@ import { Nifty50ParabolicTracker } from './components/Nifty50ParabolicTracker';
 import { EmaDynamicEngineDashboard } from './components/EmaDynamicEngineDashboard';
 import { FollowedStocksDashboard } from './components/FollowedStocksDashboard';
 import { SuperTrendColorChangeModule } from './components/SuperTrendColorChangeModule';
+import { HeikinAshiScannerModule } from './components/HeikinAshiScannerModule';
 import { PdhPdlRejectionModule } from './components/PdhPdlRejectionModule';
 import { KillswitchModule } from './components/KillswitchModule';
 import { AiChatBacktester } from './components/AiChatBacktester';
 import { FiiDiiPredictorHub } from './components/FiiDiiPredictorHub';
+import { BullishStocksScannerModule } from './components/BullishStocksScannerModule';
 import { ModulePasswordGate } from './components/ModulePasswordGate';
 import { getDhanSecurityId, isIndexSymbol } from './data/dhanSecurityMap';
 import { INITIAL_STOCKS, StockItem } from './data/stocks';
@@ -244,7 +246,7 @@ export default function App() {
 
 
   // Active Dashboard View Tab
-  const [activeDashboardTab, setActiveDashboardTab] = useState<'cpr_scanner' | 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'bb_mean_reversal' | 'super_trend_color_change' | 'pdh_pdl' | 'killswitch' | 'ai_backtester' | 'fii_dii_prediction'>('gann');
+  const [activeDashboardTab, setActiveDashboardTab] = useState<'cpr_scanner' | 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'bb_mean_reversal' | 'super_trend_color_change' | 'heikin_ashi' | 'pdh_pdl' | 'killswitch' | 'ai_backtester' | 'fii_dii_prediction' | 'bullish_stocks'>('gann');
 
   const [isAiBacktesterUnlocked, setIsAiBacktesterUnlocked] = useState<boolean>(() => {
     return sessionStorage.getItem('ai_backtester_module_unlocked') === 'true';
@@ -2076,6 +2078,18 @@ export default function App() {
             onRefreshAll={handleFetchAllDhan}
             isLoading={isBulkLoading}
           />
+        ) : activeDashboardTab === 'heikin_ashi' ? (
+          /* Dedicated Heikin-Ashi Trend Change Scanner Module */
+          <HeikinAshiScannerModule
+            stocks={stocks}
+            credentials={credentials}
+            onSelectStockDetail={(s) => setSelectedDetailStock(s)}
+            onOpenPositionSizer={(s) => handleOpenPositionSizer(s)}
+            onFetchSingleStock={(s) => handleFetchSingleDhan(s)}
+            onRefreshAll={handleFetchAllDhan}
+            onOpenSettings={() => setIsSettingsOpen(true)}
+            isLoading={isBulkLoading}
+          />
         ) : activeDashboardTab === 'pdh_pdl' ? (
           /* Dedicated Bearish PDH Rejection & PDL Bounce Confirmation Filter Module */
           <PdhPdlRejectionModule
@@ -2127,6 +2141,15 @@ export default function App() {
               onUnlock={() => setIsFiiDiiUnlocked(true)}
             />
           )
+        ) : activeDashboardTab === 'bullish_stocks' ? (
+          /* Dedicated Bullish Stocks (Daily HA & Volume) Scanner Module */
+          <BullishStocksScannerModule
+            stocks={stocks}
+            credentials={credentials}
+            onSelectStockDetail={(s) => setSelectedDetailStock(s)}
+            onOpenPositionSizer={(s) => handleOpenPositionSizer(s)}
+            onOpenSettings={() => setIsSettingsOpen(true)}
+          />
         ) : (
           /* Dedicated AI BTST & STBT Gap Prediction Hub */
           <BtstPredictionHub

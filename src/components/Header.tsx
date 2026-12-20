@@ -18,8 +18,8 @@ interface HeaderProps {
   onFetchAll: () => void;
   onDateChange: (newDate: string) => void;
   onLock?: () => void;
-  activeDashboardTab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'pdh_pdl' | 'killswitch' | 'ai_backtester' | 'fii_dii_prediction';
-  onChangeDashboardTab: (tab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'pdh_pdl' | 'killswitch' | 'ai_backtester' | 'fii_dii_prediction') => void;
+  activeDashboardTab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'heikin_ashi' | 'pdh_pdl' | 'killswitch' | 'ai_backtester' | 'fii_dii_prediction' | 'bullish_stocks';
+  onChangeDashboardTab: (tab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'heikin_ashi' | 'pdh_pdl' | 'killswitch' | 'ai_backtester' | 'fii_dii_prediction' | 'bullish_stocks') => void;
   // Auto-Fetch Props
   isAutoFetchEnabled?: boolean;
   onToggleAutoFetch?: () => void;
@@ -417,6 +417,15 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
 
             <button
+              onClick={() => onChangeDashboardTab('heikin_ashi')}
+              className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                activeDashboardTab === 'heikin_ashi' ? 'bg-emerald-600 text-white shadow-xs ring-2 ring-emerald-300' : 'text-slate-700 hover:bg-emerald-50'
+              }`}
+            >
+              <span>🕯️ Heikin Ashi</span>
+            </button>
+
+            <button
               onClick={() => onChangeDashboardTab('pdh_pdl')}
               className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                 activeDashboardTab === 'pdh_pdl' ? 'bg-slate-900 text-white shadow-xs ring-2 ring-slate-400' : 'text-slate-700 hover:bg-slate-100'
@@ -458,6 +467,17 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <TrendingUp className="w-3.5 h-3.5" />
               <span>FII DII prediction</span>
+            </button>
+
+            <button
+              onClick={() => onChangeDashboardTab('bullish_stocks')}
+              className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer ${
+                activeDashboardTab === 'bullish_stocks'
+                  ? 'bg-emerald-600 text-white shadow-md ring-2 ring-emerald-300'
+                  : 'bg-emerald-50 text-emerald-900 border border-emerald-300 hover:bg-emerald-100'
+              }`}
+            >
+              <span>🐂 Bullish Stocks</span>
             </button>
           </div>
 
