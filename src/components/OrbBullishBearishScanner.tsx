@@ -193,6 +193,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
   const [recentSubFilter, setRecentSubFilter] = useState<string>('ALL');
   const [zeroReversalSubFilter, setZeroReversalSubFilter] = useState<string>('ALL');
   const [failedSubFilter, setFailedSubFilter] = useState<string>('ALL');
+  const [bounceAfterDipSubFilter, setBounceAfterDipSubFilter] = useState<string>('ALL');
   const [tickerSpeed, setTickerSpeed] = useState<number>(40);
 
   const [lastFetchTime, setLastFetchTime] = useState<string>(() => getCurrentIstClock().timeStr);
@@ -2374,7 +2375,12 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           if (!matchesSub) return false;
         }
       }
-      if (activeTab === 'bounce_after_dip' && !s.hasBounceAfterDip) return false;
+      if (activeTab === 'bounce_after_dip') {
+        if (!s.hasBounceAfterDip) return false;
+        if (bounceAfterDipSubFilter !== 'ALL') {
+          if (s.bounceAfterDipTime !== bounceAfterDipSubFilter) return false;
+        }
+      }
       if (activeTab === 'bounce_after_down' && !s.hasBounceAfterDown) return false;
       if (activeTab === 'bounce_lower_bb' && !s.hasBounceLowerBb) return false;
       if (activeTab === 'orb_break_no_reversal' && !s.hasOrbBreakNoReversal) return false;
@@ -2949,6 +2955,34 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                       failedSubFilter === sub.id
                         ? 'bg-rose-500 text-white shadow-md font-black ring-2 ring-rose-300/50'
+                        : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800'
+                    }`}
+                  >
+                    {sub.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* 📉 BOUNCE AFTER DIP SUB-FILTERS SUB-BAR */}
+            {activeTab === 'bounce_after_dip' && (
+              <div className="bg-slate-950/90 p-3 rounded-xl border border-emerald-500/40 flex flex-wrap items-center gap-2 shadow-inner">
+                <span className="text-xs font-black text-emerald-300 uppercase tracking-wider mr-1 flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 animate-pulse" /> Bounce Timing Sub-Filter:
+                </span>
+                {[
+                  { id: 'ALL', label: 'All Bounce After Dip' },
+                  { id: '9:45 AM', label: '9:45 AM' },
+                  { id: '10:00 AM', label: '10:00 AM' },
+                  { id: '10:15 AM', label: '10:15 AM' },
+                  { id: '10:30 AM', label: '10:30 AM' },
+                ].map((sub) => (
+                  <button
+                    key={sub.id}
+                    onClick={() => setBounceAfterDipSubFilter(sub.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                      bounceAfterDipSubFilter === sub.id
+                        ? 'bg-emerald-500 text-slate-950 shadow-md font-black ring-2 ring-emerald-300/50'
                         : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800'
                     }`}
                   >
