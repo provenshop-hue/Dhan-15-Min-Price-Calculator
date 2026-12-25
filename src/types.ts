@@ -1128,6 +1128,11 @@ export interface FiiDiiBacktestRow {
   nextNiftyReturnPct: number | null;
   actualDirection: 'UP' | 'DOWN' | 'FLAT' | 'PENDING';
   outcome: 'CORRECT' | 'WRONG' | 'NEUTRAL' | 'PENDING';
+  isExpiryDay?: boolean;
+  filteredIntent?: string;
+  filteredBias?: 'STRONG_BULLISH' | 'BULLISH' | 'NEUTRAL' | 'BEARISH' | 'STRONG_BEARISH' | 'REVERSAL_WATCH';
+  hedgeDivergenceScore?: number;
+  hedgeClueSummary?: string;
 }
 
 export interface FiiDiiCollectiveSignal {

@@ -412,6 +412,135 @@ function evaluateCompositeTrend(params: {
   };
 }
 
+export function evaluateHedgingAndOiFilter(params: {
+  date: string;
+  fiiCash: number;
+  diiCash: number;
+  fiiIndexFutures: number;
+  fiiIndexOptions: number | null;
+  fiiLongShortRatio: number | null;
+  deltaLongShortRatio: number | null;
+  fiiIndexFutureLong: number | null;
+  fiiIndexFutureShort: number | null;
+  fiiIndexPutLong: number | null;
+  fiiIndexCallShort: number | null;
+  proIndexCallShort: number | null;
+  proIndexPutShort: number | null;
+  prevFiiIndexFutureShort: number | null;
+  prevFiiIndexPutLong: number | null;
+}): {
+  isExpiryDay: boolean;
+  filteredIntent: string;
+  filteredBias: 'STRONG_BULLISH' | 'BULLISH' | 'NEUTRAL' | 'BEARISH' | 'STRONG_BEARISH' | 'REVERSAL_WATCH';
+  hedgeDivergenceScore: number;
+  hedgeClueSummary: string;
+} {
+  const {
+    date,
+    fiiCash,
+    diiCash,
+    fiiIndexFutures,
+    fiiIndexOptions,
+    fiiLongShortRatio,
+    deltaLongShortRatio,
+    fiiIndexFutureLong,
+    fiiIndexFutureShort,
+    fiiIndexPutLong,
+    fiiIndexCallShort,
+    proIndexCallShort,
+    proIndexPutShort,
+    prevFiiIndexFutureShort,
+    prevFiiIndexPutLong,
+  } = params;
+
+  const dt = new Date(`${date}T00:00:00Z`);
+  const dayOfWeek = dt.getUTCDay();
+  const isExpiryDay = dayOfWeek === 4; // Thursday
+
+  const optVal = Math.abs(fiiIndexOptions ?? 0);
+  const deltaLs = deltaLongShortRatio ?? 0;
+  const shortCovering = prevFiiIndexFutureShort !== null && fiiIndexFutureShort !== null ? fiiIndexFutureShort < prevFiiIndexFutureShort : false;
+
+  // Rule 1 – Expiry Distortion (Noise)
+  if (isExpiryDay && (optVal > 10000 || Math.abs(fiiIndexFutures) < 500)) {
+    return {
+      isExpiryDay,
+      filteredIntent: 'Expiry Rollover / Noise',
+      filteredBias: 'NEUTRAL',
+      hedgeDivergenceScore: 85,
+      hedgeClueSummary: 'Expiry day options turnover spike / rollover noise. Neutral (Rely on Global Cues).',
+    };
+  }
+
+  // Rule 2 – Hedged Cash Buying (False Bullish Trap)
+  if (fiiCash > 0 && (fiiIndexFutures < 0 || deltaLs < 0)) {
+    return {
+      isExpiryDay,
+      filteredIntent: 'Hedged Cash Buying (False Bullish Trap)',
+      filteredBias: 'NEUTRAL',
+      hedgeDivergenceScore: 75,
+      hedgeClueSummary: `FII Cash +₹${fiiCash} Cr bought, but index hedged via short futures/puts ($\Delta$LS ${deltaLs}). Downgraded to Neutral.`,
+    };
+  }
+
+  // Rule 3 – Short-Covering Reversal (False Bearish Trap)
+  if (fiiCash < 0 && fiiIndexFutures > 0 && shortCovering) {
+    return {
+      isExpiryDay,
+      filteredIntent: 'Short-Covering / Bottoming Reversal',
+      filteredBias: 'REVERSAL_WATCH',
+      hedgeDivergenceScore: 65,
+      hedgeClueSummary: `FII Cash sold (-₹${Math.abs(fiiCash)} Cr), but Index Futures short contracts closed (-${Math.abs(fiiIndexFutureShort ?? 0)} short OI). Upgraded to Reversal Watch.`,
+    };
+  }
+
+  // Rule 4 – Covered Call Resistance (Capped Upside)
+  if (fiiCash > 0 && fiiIndexFutures > 0) {
+    const callShortChange = (fiiIndexCallShort || 0) + (proIndexCallShort || 0);
+    const putShortChange = (fiiIndexPutLong || 0) + (proIndexPutShort || 0);
+    if (callShortChange > putShortChange + 2000) {
+      return {
+        isExpiryDay,
+        filteredIntent: 'Capped Upside (Call Writing Resistance)',
+        filteredBias: 'NEUTRAL',
+        hedgeDivergenceScore: 60,
+        hedgeClueSummary: 'Cash & Futures positive, but heavy Call writing caps index upside. Rangebound bias.',
+      };
+    }
+  }
+
+  // Rule 5 – Unhedged Bullish
+  if (fiiCash > 0 && diiCash > 0 && fiiIndexFutures > 0 && deltaLs >= 0) {
+    return {
+      isExpiryDay,
+      filteredIntent: 'Unhedged Clean Bullish',
+      filteredBias: 'STRONG_BULLISH',
+      hedgeDivergenceScore: 10,
+      hedgeClueSummary: 'All cash & futures aligned positive with expanding long-short ratio. Strong Bullish.',
+    };
+  }
+
+  // Rule 6 – Unhedged Bearish
+  if (fiiCash < 0 && diiCash < 0 && fiiIndexFutures < 0 && deltaLs <= 0) {
+    return {
+      isExpiryDay,
+      filteredIntent: 'Unhedged Clean Bearish',
+      filteredBias: 'STRONG_BEARISH',
+      hedgeDivergenceScore: 15,
+      hedgeClueSummary: 'All cash & futures aligned negative with declining long-short ratio. Strong Bearish.',
+    };
+  }
+
+  // Default Mixed
+  return {
+    isExpiryDay,
+    filteredIntent: 'Mixed Institutional Positioning',
+    filteredBias: 'NEUTRAL',
+    hedgeDivergenceScore: 40,
+    hedgeClueSummary: 'Institutional flows show mixed cash vs derivatives signals.',
+  };
+}
+
 interface MergedInstitutionalRow {
   date: string;
   fiiCash: number;
@@ -438,6 +567,10 @@ interface MergedInstitutionalRow {
   fiiNetOptionsBias?: number | null;
   clientNetIndexFutures?: number | null;
   fiiVsClientFuturesSpread?: number | null;
+  fiiIndexPutLong?: number | null;
+  fiiIndexCallShort?: number | null;
+  proIndexCallShort?: number | null;
+  proIndexPutShort?: number | null;
   mcNiftyClose?: number | null;
   mcNiftyPrevClose?: number | null;
   cashSource: string;
@@ -1652,6 +1785,24 @@ export async function runFiiDiiHistoricalBacktest(params: {
 
     const vixPt = confluenceSeries.vixMap.get(row.date) ?? null;
     const spxPt = getSpxCueForIndianDate(confluenceSeries, row.date);
+    const prevRow = fullIdx >= 1 ? allInstitutionalRows[fullIdx - 1] : null;
+    const hedgingRes = evaluateHedgingAndOiFilter({
+      date: row.date,
+      fiiCash: row.fiiCash,
+      diiCash: row.diiCash,
+      fiiIndexFutures: row.fiiIndexFutures,
+      fiiIndexOptions: row.fiiIndexOptions ?? null,
+      fiiLongShortRatio: row.fiiLongShortRatio ?? null,
+      deltaLongShortRatio,
+      fiiIndexFutureLong: row.fiiIndexFutureLong ?? null,
+      fiiIndexFutureShort: row.fiiIndexFutureShort ?? null,
+      fiiIndexPutLong: row.fiiIndexPutLong ?? null,
+      fiiIndexCallShort: row.fiiIndexCallShort ?? null,
+      proIndexCallShort: row.proIndexCallShort ?? null,
+      proIndexPutShort: row.proIndexPutShort ?? null,
+      prevFiiIndexFutureShort: prevRow?.fiiIndexFutureShort ?? null,
+      prevFiiIndexPutLong: prevRow?.fiiIndexPutLong ?? null,
+    });
 
     backtestRows.push({
       date: row.date,
@@ -1703,6 +1854,11 @@ export async function runFiiDiiHistoricalBacktest(params: {
       nextNiftyReturnPct,
       actualDirection,
       outcome,
+      isExpiryDay: hedgingRes.isExpiryDay,
+      filteredIntent: hedgingRes.filteredIntent,
+      filteredBias: hedgingRes.filteredBias,
+      hedgeDivergenceScore: hedgingRes.hedgeDivergenceScore,
+      hedgeClueSummary: hedgingRes.hedgeClueSummary,
     });
   }
 
