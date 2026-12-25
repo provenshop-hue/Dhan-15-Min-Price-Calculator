@@ -1324,6 +1324,74 @@ export const SectorStrengthDashboard: React.FC<SectorStrengthDashboardProps> = (
                     </div>
                   </div>
 
+                  {/* Advancing and Declining Semicircle Gauge */}
+                  <div className="mt-3 pt-3 border-t border-slate-200/80 flex flex-col items-center">
+                    <div className="text-[11px] font-bold text-slate-700 mb-1 self-start">Advancing and declining</div>
+                    {(() => {
+                      const total = Math.max(1, sector.advancingCount + sector.decliningCount);
+                      const advPct = Math.round((sector.advancingCount / total) * 100);
+                      const decPct = 100 - advPct;
+                      const isDecliningDominant = decPct >= advPct;
+                      const dominantPct = isDecliningDominant ? decPct : advPct;
+                      const dominantLabel = isDecliningDominant ? 'Declining' : 'Advancing';
+
+                      // Generate dot grid in semicircle arcs (3 rows: inner, middle, outer)
+                      const totalDots = 50;
+                      const advDotsCount = Math.round((sector.advancingCount / total) * totalDots);
+                      const dots = [];
+                      for (let i = 0; i < totalDots; i++) {
+                        const isGreen = i < advDotsCount;
+                        dots.push({ id: i, color: isGreen ? '#10b981' : '#ef4444' }); // Emerald vs Rose
+                      }
+
+                      return (
+                        <div className="relative w-48 h-28 flex items-center justify-center bg-slate-950 rounded-2xl p-2 overflow-hidden shadow-inner my-1">
+                          {/* Semicircle SVG Arc Dot Matrix */}
+                          <svg className="w-full h-full overflow-visible" viewBox="0 0 200 110">
+                            {dots.map((dot, idx) => {
+                              // Arrange in 3 concentric arcs
+                              const row = idx < 15 ? 0 : idx < 32 ? 1 : 2;
+                              const radius = row === 0 ? 38 : row === 1 ? 52 : 66;
+                              const countInRow = row === 0 ? 15 : row === 1 ? 17 : 18;
+                              const rowStartIndex = row === 0 ? 0 : row === 1 ? 15 : 32;
+                              const localIdx = idx - rowStartIndex;
+                              const angle = Math.PI - (localIdx / (countInRow - 1)) * Math.PI;
+                              const cx = 100 + radius * Math.cos(angle);
+                              const cy = 95 - radius * Math.sin(angle);
+
+                              return (
+                                <circle
+                                  key={dot.id}
+                                  cx={cx}
+                                  cy={cy}
+                                  r="3"
+                                  fill={dot.color}
+                                />
+                              );
+                            })}
+                          </svg>
+
+                          {/* Center Text */}
+                          <div className="absolute inset-0 flex flex-col items-center justify-end pb-2 text-center pointer-events-none">
+                            <div className="text-xl font-mono font-black text-white">{dominantPct}%</div>
+                            <div className="text-[10px] font-sans font-bold text-slate-300 uppercase tracking-wider">{dominantLabel}</div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    <div className="flex items-center justify-between w-full text-[10px] font-mono text-slate-600 px-1 mt-1">
+                      <span className="flex items-center gap-1">
+                        <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block"></span>
+                        Advancing {sector.advancingCount} ({Math.round((sector.advancingCount / Math.max(1, sector.advancingCount + sector.decliningCount)) * 100)}%)
+                      </span>
+                      <span className="flex items-center gap-1">
+                        <span className="w-2 h-2 rounded-full bg-rose-500 inline-block"></span>
+                        Declining {sector.decliningCount} ({Math.round((sector.decliningCount / Math.max(1, sector.advancingCount + sector.decliningCount)) * 100)}%)
+                      </span>
+                    </div>
+                  </div>
+
                   {/* Top Stock in Sector & Instant Check Button */}
                   <div className="mt-2.5 pt-2 border-t border-slate-200/80 flex items-center justify-between text-[11px] font-mono">
                     <span className="text-slate-500">Leader:</span>

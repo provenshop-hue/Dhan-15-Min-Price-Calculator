@@ -566,8 +566,8 @@ export function computeAllSectorStrengths(stocks: StockCalculated[]): Map<string
         }
 
         sumPct += pct;
-        if (pct > 0.05) advancing++;
-        else if (pct < -0.05) declining++;
+        if (pct > 0) advancing++;
+        else if (pct < 0) declining++;
         else neutral++;
 
         const currentPct = pct;

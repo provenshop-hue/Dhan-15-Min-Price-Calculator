@@ -140,7 +140,8 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
   const [simFiiFut, setSimFiiFut] = useState<string>('');
 
   // Module sub-view & AI Chat (180D Query) state
-  const [activeSubTab, setActiveSubTab] = useState<'predictor' | 'trend_analyzer' | 'ai_chat'>('predictor');
+  const [activeSubTab, setActiveSubTab] = useState<'predictor' | 'trend_analyzer' | 'ai_chat' | 'long_short_history'>('predictor');
+  const [lsHistoryFilter, setLsHistoryFilter] = useState<'ALL' | 'BULLISH' | 'BEARISH' | 'EXTREME_LONG' | 'EXTREME_SHORT'>('ALL');
   const [chatInput, setChatInput] = useState<string>('');
   const [chatMessages, setChatMessages] = useState<FiiDiiChatMessage[]>([]);
   const [isSendingChat, setIsSendingChat] = useState<boolean>(false);
@@ -312,6 +313,49 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
     if (verdictFilter === 'ALL') return rows;
     return rows.filter((r) => r.verdict === verdictFilter);
   }, [backtestData, verdictFilter]);
+
+  const lsHistoryRows = useMemo(() => {
+    const rows = backtestData?.rows || [];
+    return rows.filter((r) => r.fiiLongShortRatio !== null && r.fiiLongShortRatio !== undefined);
+  }, [backtestData]);
+
+  const filteredLsRows = useMemo(() => {
+    if (lsHistoryFilter === 'ALL') return lsHistoryRows;
+    if (lsHistoryFilter === 'BULLISH') return lsHistoryRows.filter((r) => (r.fiiLongShortRatio || 0) >= 1.0);
+    if (lsHistoryFilter === 'BEARISH') return lsHistoryRows.filter((r) => (r.fiiLongShortRatio || 0) < 1.0);
+    if (lsHistoryFilter === 'EXTREME_LONG') return lsHistoryRows.filter((r) => (r.fiiLongShortRatio || 0) >= 1.2);
+    if (lsHistoryFilter === 'EXTREME_SHORT') return lsHistoryRows.filter((r) => (r.fiiLongShortRatio || 0) < 0.8);
+    return lsHistoryRows;
+  }, [lsHistoryRows, lsHistoryFilter]);
+
+  const lsStats = useMemo(() => {
+    const total = lsHistoryRows.length;
+    if (total === 0) return { avgRatio: 0, winRateAbove1: 0, avgReturnAbove1: 0, total: 0 };
+    let sumRatio = 0;
+    let above1Correct = 0;
+    let above1Total = 0;
+    let sumReturn = 0;
+
+    lsHistoryRows.forEach((r) => {
+      const ratio = r.fiiLongShortRatio || 0;
+      sumRatio += ratio;
+      if (r.nextNiftyReturnPct !== null && r.nextNiftyReturnPct !== undefined) {
+        sumReturn += r.nextNiftyReturnPct;
+      }
+      if (ratio >= 1.0) {
+        above1Total++;
+        if (r.nextNiftyPoints !== null && r.nextNiftyPoints > 0) {
+          above1Correct++;
+        }
+      }
+    });
+
+    const avgRatio = sumRatio / total;
+    const winRateAbove1 = above1Total > 0 ? Math.round((above1Correct / above1Total) * 100) : 0;
+    const avgReturnAbove1 = total > 0 ? Math.round((sumReturn / total) * 100) / 100 : 0;
+
+    return { avgRatio, winRateAbove1, avgReturnAbove1, total };
+  }, [lsHistoryRows]);
 
   const exportRowsCsv = (rowsToExport: FiiDiiBacktestRow[], filenamePrefix: string) => {
     if (!rowsToExport.length) return;
@@ -653,6 +697,18 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span>AI Chat (180-Day Flow Search)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('long_short_history')}
+            className={`flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+              activeSubTab === 'long_short_history'
+                ? 'bg-purple-700 text-white border-purple-700'
+                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+            }`}
+          >
+            <History className="w-3.5 h-3.5" />
+            <span>FII Long/Short Ratio History vs Tomorrow</span>
           </button>
         </div>
 
@@ -2017,6 +2073,172 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
                   </div>
                 </div>
               )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeSubTab === 'long_short_history' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <div>
+              <h3 className="text-base font-bold text-slate-900 flex items-center space-x-2">
+                <History className="w-4 h-4 text-purple-600" />
+                <span>FII Index Futures Long/Short Ratio History vs Next-Day Market Direction</span>
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Analyze historical FII Long ÷ Short ratios and Long percentages against the actual market direction and NIFTY return that occurred on the following trading day.
+              </p>
+            </div>
+            <div className="flex items-center space-x-2">
+              <button
+                type="button"
+                onClick={() => exportRowsCsv(filteredLsRows, 'fii_long_short_ratio_history')}
+                className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export CSV ({filteredLsRows.length})</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Metric Summary Cards */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+              <div className="text-[10px] font-semibold uppercase text-slate-500">Sessions Analyzed</div>
+              <div className="text-lg font-bold font-mono tabular-nums text-purple-700 mt-0.5">
+                {lsStats.total} Sessions
+              </div>
+            </div>
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+              <div className="text-[10px] font-semibold uppercase text-slate-500">Average L/S Ratio</div>
+              <div className="text-lg font-bold font-mono tabular-nums text-slate-900 mt-0.5">
+                {lsStats.avgRatio.toFixed(2)}
+              </div>
+            </div>
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+              <div className="text-[10px] font-semibold uppercase text-slate-500">Win Rate when L/S ≥ 1.0</div>
+              <div className="text-lg font-bold font-mono tabular-nums text-emerald-700 mt-0.5">
+                {lsStats.winRateAbove1}%
+              </div>
+            </div>
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+              <div className="text-[10px] font-semibold uppercase text-slate-500">Avg Next-Day Return</div>
+              <div className={`text-lg font-bold font-mono tabular-nums mt-0.5 ${lsStats.avgReturnAbove1 >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                {lsStats.avgReturnAbove1 >= 0 ? '+' : ''}{lsStats.avgReturnAbove1}%
+              </div>
+            </div>
+          </div>
+
+          {/* Filter Pills */}
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <span className="text-xs font-semibold text-slate-600 mr-1">Filter L/S Ratios:</span>
+            {[
+              { id: 'ALL', label: `All (${lsHistoryRows.length})` },
+              { id: 'BULLISH', label: 'Bullish L/S (≥ 1.0)' },
+              { id: 'BEARISH', label: 'Bearish L/S (< 1.0)' },
+              { id: 'EXTREME_LONG', label: 'Extreme Long (≥ 1.2)' },
+              { id: 'EXTREME_SHORT', label: 'Extreme Short (< 0.8)' },
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setLsHistoryFilter(f.id as any)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                  lsHistoryFilter === f.id
+                    ? 'bg-purple-700 text-white border-purple-700 shadow-xs'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Historical Table */}
+          {filteredLsRows.length === 0 ? (
+            <div className="bg-slate-50 border border-dashed border-slate-300 rounded-xl p-8 text-center space-y-2">
+              <p className="text-sm font-semibold text-slate-800">No sessions match the selected FII L/S ratio filter.</p>
+              <p className="text-xs text-slate-500">Try switching to "All" or loading a longer backtest window (e.g. 90 or 180 days) using the backtest controls.</p>
+            </div>
+          ) : (
+            <div className="border border-slate-200 rounded-xl overflow-hidden">
+              <div className="overflow-x-auto max-h-[520px]">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 sticky top-0 z-10 text-slate-600 uppercase text-[11px]">
+                    <tr>
+                      <th className="py-2.5 px-3 font-semibold">Date</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">FII Long Contracts</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">FII Short Contracts</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">L / S Ratio</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">FII Long %</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">NIFTY Close</th>
+                      <th className="py-2.5 px-3 font-semibold">Next Trading Day</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Next NIFTY Move</th>
+                      <th className="py-2.5 px-3 font-semibold">Actual Direction</th>
+                      <th className="py-2.5 px-3 font-semibold">Outcome</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
+                    {filteredLsRows.map((row) => (
+                      <tr
+                        key={`ls_hist_${row.date}`}
+                        onClick={() => handleInspectDateFromChat(row.date)}
+                        title={`Click to inspect ${row.displayDate} in Predictor`}
+                        className="hover:bg-purple-50/60 transition-colors cursor-pointer"
+                      >
+                        <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">
+                          <div className="flex items-center space-x-1.5">
+                            <Calendar className="w-3 h-3 text-slate-400" />
+                            <span>{row.displayDate}</span>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-slate-700">
+                          {row.fiiIndexFutureLong !== null && row.fiiIndexFutureLong !== undefined ? row.fiiIndexFutureLong.toLocaleString('en-IN') : '—'}
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-slate-700">
+                          {row.fiiIndexFutureShort !== null && row.fiiIndexFutureShort !== undefined ? row.fiiIndexFutureShort.toLocaleString('en-IN') : '—'}
+                        </td>
+                        <td className={`py-2.5 px-3 text-right font-bold ${(row.fiiLongShortRatio || 0) >= 1.0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                          {row.fiiLongShortRatio !== null && row.fiiLongShortRatio !== undefined ? row.fiiLongShortRatio.toFixed(2) : '—'}
+                        </td>
+                        <td className={`py-2.5 px-3 text-right ${(row.fiiLongRatioPct || 0) >= 50 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                          {row.fiiLongRatioPct !== null && row.fiiLongRatioPct !== undefined ? `${row.fiiLongRatioPct.toFixed(2)}%` : '—'}
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-slate-800">
+                          {formatPrice(row.niftyClose)}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
+                          {row.nextTradingDate ? row.nextTradingDate : 'Pending'}
+                        </td>
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                          {row.nextNiftyPoints !== null && row.nextNiftyReturnPct !== null ? (
+                            <span className={row.nextNiftyPoints >= 0 ? 'text-emerald-700 font-semibold' : 'text-rose-700 font-semibold'}>
+                              {row.nextNiftyPoints >= 0 ? '+' : ''}{row.nextNiftyPoints} pts ({row.nextNiftyReturnPct >= 0 ? '+' : ''}{row.nextNiftyReturnPct}%)
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">Pending</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 font-sans font-semibold">
+                          <span className={`px-2 py-0.5 rounded text-[10px] ${
+                            row.actualDirection === 'UP' ? 'bg-emerald-100 text-emerald-800' : row.actualDirection === 'DOWN' ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-700'
+                          }`}>
+                            {row.actualDirection}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 font-sans font-bold">
+                          <span className={`px-2 py-0.5 rounded text-[10px] ${
+                            row.outcome === 'CORRECT' ? 'bg-emerald-100 text-emerald-800' : row.outcome === 'WRONG' ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-700'
+                          }`}>
+                            {row.outcome}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>
