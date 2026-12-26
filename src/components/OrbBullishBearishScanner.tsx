@@ -7,6 +7,7 @@ import { evaluateSuperOrbBreak, getCurrentIstClock } from '../utils/superOrbBrea
 import { evaluateSuperOrbLowBreak } from '../utils/superOrbLowBreak';
 import { evaluateNiftyOrbBreak, isNifty50Symbol } from '../utils/niftyOrbBreak';
 import { evaluateOrbLowSupportBounce } from '../utils/orbLowSupport';
+import { evaluateRedBarTheory } from '../utils/redBarTheory';
 import { 
   Target, 
   TrendingUp, 
@@ -186,7 +187,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
   activeTimingFilter,
   onClearTimingFilter
 }) => {
-  const [activeTab, setActiveTab] = useState<'bullish' | 'bearish' | 'super_break_bull' | 'super_break_bear' | 'bullish_pdh_filter' | 'rsi_low' | 'open_low_rsi_break' | 'failed_retest' | 'retested_bounced' | 'immediate_bounce' | 'fully_bullish' | 'hq_breakout' | 'orb_low_bounce' | 'bounce_candle_strength' | 'orb_zero_reversal' | 'bounce_great' | 'lightning_scalp' | 'no_retest' | 'break_and_continue' | 'orb_with_volume' | 'lowest_volume_concept' | 'bounce_and_one_direction' | 'failed_stocks' | 'bounce_after_dip' | 'bounce_after_down' | 'bounce_lower_bb' | 'orb_break_no_reversal' | 'lower_bb_orb_break' | 'super_orb_low_break' | 'nifty_orb_break' | 'priority_bb_break' | 'tiny_wick' | 'orb_rocket_bounce' | 'strong_bullish_bounce' | 'strong_bearish_bounce' | 'extreme_orb_rocket' | 'gap_up_orb' | 'recent_discovery'>('recent_discovery');
+  const [activeTab, setActiveTab] = useState<'bullish' | 'bearish' | 'super_break_bull' | 'super_break_bear' | 'bullish_pdh_filter' | 'rsi_low' | 'open_low_rsi_break' | 'failed_retest' | 'retested_bounced' | 'immediate_bounce' | 'fully_bullish' | 'hq_breakout' | 'orb_low_bounce' | 'bounce_candle_strength' | 'orb_zero_reversal' | 'bounce_great' | 'lightning_scalp' | 'no_retest' | 'break_and_continue' | 'orb_with_volume' | 'lowest_volume_concept' | 'bounce_and_one_direction' | 'failed_stocks' | 'bounce_after_dip' | 'bounce_after_down' | 'bounce_lower_bb' | 'orb_break_no_reversal' | 'lower_bb_orb_break' | 'super_orb_low_break' | 'nifty_orb_break' | 'priority_bb_break' | 'tiny_wick' | 'orb_rocket_bounce' | 'strong_bullish_bounce' | 'strong_bearish_bounce' | 'extreme_orb_rocket' | 'gap_up_orb' | 'recent_discovery' | 'red_bar_theory'>('recent_discovery');
   const [searchTerm, setSearchTerm] = useState('');
   const [sortBy, setSortBy] = useState<'BREAK_PCT' | 'LOWER_BREAK_PCT' | 'JUST_HIT' | 'HEIGHT_PCT' | 'SYMBOL'>('BREAK_PCT');
   const [shallITakeThisStock, setShallITakeThisStock] = useState<StockCalculated | null>(null);
@@ -194,6 +195,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
   const [zeroReversalSubFilter, setZeroReversalSubFilter] = useState<string>('ALL');
   const [failedSubFilter, setFailedSubFilter] = useState<string>('ALL');
   const [bounceAfterDipSubFilter, setBounceAfterDipSubFilter] = useState<string>('ALL');
+  const [redBarSubFilter, setRedBarSubFilter] = useState<string>('ALL');
   const [tickerSpeed, setTickerSpeed] = useState<number>(40);
 
   const [lastFetchTime, setLastFetchTime] = useState<string>(() => getCurrentIstClock().timeStr);
@@ -2160,6 +2162,8 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       const openLowRsiBreakUpperWickPct = Math.round(fcUpperWickPct * 10) / 10;
       const openLowRsiBreakRsi = Math.round(effectiveRsiForOpenLow * 10) / 10;
 
+      const redBarTheory = evaluateRedBarTheory(stock);
+
       return {
         ...stock,
         volumeRatio: computedVolRatio,
@@ -2172,6 +2176,12 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         openLowRsiBreakBodyPct,
         openLowRsiBreakUpperWickPct,
         openLowRsiBreakRsi,
+        redBarTheory: {
+          ...redBarTheory,
+          breakTime: capTimeAtCurrentClock(redBarTheory.breakTime, sessionDateStr),
+          entrySignalTime: capTimeAtCurrentClock(redBarTheory.entrySignalTime, sessionDateStr),
+          orbRedCandleTime: capTimeAtCurrentClock(redBarTheory.orbRedCandleTime, sessionDateStr),
+        },
         orbHigh: Math.round(orbHigh * 100) / 100,
         orbLow: Math.round(orbLow * 100) / 100,
         orbHeightPct: Math.round(orbHeightPct * 100) / 100,
@@ -2336,6 +2346,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
           { name: 'ORB Rocket Bounce', passed: hasOrbRocketBounce },
           { name: 'RSI Low (RSI < 30 & Stoch < 19)', passed: hasRsiLow },
           { name: 'OPEN LOW RSI BREAK', passed: hasOpenLowRsiBreak },
+          { name: 'Red Bar Theory', passed: redBarTheory.hasRedBarSetup },
         ],
         hasRecentDiscovery,
         discoveryLabel,
@@ -2431,6 +2442,10 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
       if (activeTab === 'nifty_orb_break' && (!s.hasNiftyOrbBreak || !isNifty50Symbol(s.symbol))) return false;
       if (activeTab === 'orb_rocket_bounce' && !s.hasOrbRocketBounce) return false;
       if (activeTab === 'extreme_orb_rocket' && (!s.extremeOrbRocketStatus || s.extremeOrbRocketStatus === 'NO TRADE')) return false;
+      if (activeTab === 'red_bar_theory') {
+        if (!s.redBarTheory?.hasRedBarSetup) return false;
+        if (redBarSubFilter === 'LIQUIDITY_SWEEP' && !s.redBarTheory?.hasLiquiditySweep) return false;
+      }
       if (activeTab === 'recent_discovery') {
         if (!s.hasRecentDiscovery) return false;
         if (recentSubFilter === 'SUPER_BREAK' && !s.isSuperBreakBullish && !s.isSuperBreakBearish) return false;
@@ -2608,6 +2623,7 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
   const bullishPdhFilterCount = processedOrbStocks.filter(s => s.hasBullishPdhFilter).length;
   const rsiLowCount = processedOrbStocks.filter(s => s.hasRsiLow).length;
   const openLowRsiBreakCount = processedOrbStocks.filter(s => s.hasOpenLowRsiBreak).length;
+  const redBarTheoryCount = processedOrbStocks.filter(s => s.redBarTheory?.hasRedBarSetup).length;
   const orbValidatedCount = processedOrbStocks.filter(
     (s) => Boolean(s.isFetched && s.orbHigh > 0 && s.orbLow > 0 && (s.rsiTimeline?.length || 0) >= 1)
   ).length;
@@ -2802,11 +2818,12 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
         <div className="lg:col-span-1 bg-slate-900 p-4 rounded-2xl border border-slate-800 shadow-xl space-y-3">
           <div className="text-xs font-black text-slate-400 uppercase tracking-wider px-2 pb-1 flex items-center justify-between">
             <span>ORB Sub-Filters</span>
-            <span className="text-[10px] bg-indigo-500/20 text-indigo-300 px-2 py-0.5 rounded-full font-mono font-bold">31 Filters</span>
+            <span className="text-[10px] bg-indigo-500/20 text-indigo-300 px-2 py-0.5 rounded-full font-mono font-bold">32 Filters</span>
           </div>
           <div className="flex flex-col space-y-1.5 max-h-[720px] overflow-y-auto pr-1">
             {[
               { id: 'recent_discovery', label: `✨ Recent Discovery (${recentDiscoveryCount})`, icon: Sparkles, color: 'text-amber-300', activeClass: 'bg-amber-500 text-slate-950 font-black shadow-lg shadow-amber-500/40 border border-amber-300' },
+              { id: 'red_bar_theory', label: `🕯️ Red Bar Theory (${redBarTheoryCount})`, icon: Sparkles, color: 'text-amber-300', activeClass: 'bg-amber-600 text-white font-black shadow-lg shadow-amber-600/30 border border-amber-400' },
               { id: 'nifty_orb_break', label: `🎯 Nifty ORB Break (${niftyOrbBreakCount})`, icon: Target, color: 'text-cyan-300', activeClass: 'bg-gradient-to-r from-indigo-600 to-cyan-600 text-white font-black shadow-lg shadow-cyan-500/40 border border-cyan-300' },
               { id: 'open_low_rsi_break', label: `🔥 OPEN LOW RSI BREAK (${openLowRsiBreakCount})`, icon: Flame, color: 'text-emerald-300', activeClass: 'bg-emerald-500 text-slate-950 font-black shadow-lg shadow-emerald-500/40 border border-emerald-300' },
               { id: 'rsi_low', label: `📉 RSI Low (${rsiLowCount})`, icon: TrendingDown, color: 'text-rose-300', activeClass: 'bg-rose-600 text-white font-black shadow-lg shadow-rose-600/30 border border-rose-400' },
@@ -2914,6 +2931,31 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                 </button>
               </div>
             </div>
+
+            {/* 🕯️ RED BAR THEORY SUB-BAR */}
+            {activeTab === 'red_bar_theory' && (
+              <div className="bg-slate-950/90 p-3 rounded-xl border border-amber-500/40 flex flex-wrap items-center gap-2 shadow-inner">
+                <span className="text-xs font-black text-amber-300 uppercase tracking-wider mr-1 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 animate-bounce" /> Red Bar Sub-Filters:
+                </span>
+                {[
+                  { id: 'ALL', label: 'All Red Bar Theory' },
+                  { id: 'LIQUIDITY_SWEEP', label: '🌊 Liquidity Sweep Signal' },
+                ].map((sub) => (
+                  <button
+                    key={sub.id}
+                    onClick={() => setRedBarSubFilter(sub.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                      redBarSubFilter === sub.id
+                        ? 'bg-amber-500 text-slate-950 shadow-md font-black ring-2 ring-amber-300/50'
+                        : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800'
+                    }`}
+                  >
+                    {sub.label}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* ✨ RECENT DISCOVERY SUB-CATEGORIES SUB-BAR */}
             {activeTab === 'recent_discovery' && (
@@ -3521,6 +3563,61 @@ export const OrbBullishBearishScanner: React.FC<OrbBullishBearishScannerProps> =
                       <div className="px-1.5">
                         <span className="text-slate-400 text-[10px] block font-sans font-bold uppercase tracking-wider mb-1">Close</span>
                         <strong className="text-cyan-300 font-black text-xs sm:text-sm">₹{stock.lowerBbOpeningClose?.toFixed(2) ?? stock.closePrice?.toFixed(2)}</strong>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* 🕯️ RED BAR THEORY BANNER */}
+                {stock.redBarTheory?.hasRedBarSetup && (
+                  <div className="px-5 py-4 bg-gradient-to-r from-slate-950 via-amber-950/95 to-slate-950 border-b border-amber-500/60 space-y-3 font-mono shadow-inner">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <span className="text-[10px] text-amber-300 uppercase tracking-widest block font-sans font-bold">Break Time (Big Font)</span>
+                        <span className="text-3xl font-black text-amber-300 tracking-tight drop-shadow">
+                          {stock.redBarTheory.breakTime}
+                        </span>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-[10px] text-slate-400 uppercase tracking-widest block font-sans font-bold">Entry Signal Time</span>
+                        <span className="text-2xl font-black text-emerald-300 tracking-tight drop-shadow">
+                          {stock.redBarTheory.entrySignalTime}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="bg-amber-500/20 border border-amber-400/50 text-amber-200 font-black text-xs px-3 py-1.5 rounded-xl flex items-center justify-between gap-2">
+                      <span>🕯️ {stock.redBarTheory.isBullishRedBar ? 'Bullish Red Bar Breakout (Green Close Above Wick)' : 'Bearish Red Bar Breakdown (Red Close Below Wick)'}</span>
+                      <span className="bg-amber-500 text-slate-950 px-2 py-0.5 rounded-lg text-[10px] uppercase shrink-0">
+                        Body Midpoint: ₹{stock.redBarTheory.bodyMidpoint}
+                      </span>
+                    </div>
+
+                    {stock.redBarTheory.hasLiquiditySweep && (
+                      <div className="bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 font-black text-xs px-3 py-1.5 rounded-xl flex items-center justify-between gap-2">
+                        <span>🌊 Liquidity Sweep Signal (Retest to Lower Wick &amp; Bounce &gt; 50% Body)</span>
+                        <span className="bg-cyan-500 text-slate-950 px-2 py-0.5 rounded-lg text-[10px] uppercase shrink-0">
+                          Entry @ {stock.redBarTheory.liquiditySweepEntryTime}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="bg-slate-950/90 border border-amber-500/40 rounded-xl p-3 grid grid-cols-4 divide-x divide-amber-500/30 text-center">
+                      <div className="px-1.5">
+                        <span className="text-slate-400 text-[10px] block font-sans font-bold uppercase tracking-wider mb-1">Open</span>
+                        <strong className="text-amber-200 font-black text-xs sm:text-sm">₹{stock.redBarTheory.orbRedOpen?.toFixed(2)}</strong>
+                      </div>
+                      <div className="px-1.5">
+                        <span className="text-slate-400 text-[10px] block font-sans font-bold uppercase tracking-wider mb-1">High (Wick)</span>
+                        <strong className="text-emerald-300 font-black text-xs sm:text-sm">₹{stock.redBarTheory.orbRedHigh?.toFixed(2)}</strong>
+                      </div>
+                      <div className="px-1.5">
+                        <span className="text-slate-400 text-[10px] block font-sans font-bold uppercase tracking-wider mb-1">Low (Wick)</span>
+                        <strong className="text-rose-300 font-black text-xs sm:text-sm">₹{stock.redBarTheory.orbRedLow?.toFixed(2)}</strong>
+                      </div>
+                      <div className="px-1.5">
+                        <span className="text-slate-400 text-[10px] block font-sans font-bold uppercase tracking-wider mb-1">Close</span>
+                        <strong className="text-cyan-300 font-black text-xs sm:text-sm">₹{stock.redBarTheory.orbRedClose?.toFixed(2)}</strong>
                       </div>
                     </div>
                   </div>
