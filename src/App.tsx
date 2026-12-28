@@ -39,7 +39,6 @@ import { AiChatBacktester } from './components/AiChatBacktester';
 import { FiiDiiPredictorHub } from './components/FiiDiiPredictorHub';
 import { BullishStocksScannerModule } from './components/BullishStocksScannerModule';
 import { ModulePasswordGate } from './components/ModulePasswordGate';
-
 import { getDhanSecurityId, isIndexSymbol } from './data/dhanSecurityMap';
 import { INITIAL_STOCKS, StockItem } from './data/stocks';
 import { StockCalculated, DhanApiCredentials, TrendFilterType, FadedStockRecord, StockTradeJourney, IdealOptionTrade } from './types';
@@ -2151,7 +2150,6 @@ export default function App() {
             onOpenPositionSizer={(s) => handleOpenPositionSizer(s)}
             onOpenSettings={() => setIsSettingsOpen(true)}
           />
-
         ) : (
           /* Dedicated AI BTST & STBT Gap Prediction Hub */
           <BtstPredictionHub

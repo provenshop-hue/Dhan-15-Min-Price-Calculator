@@ -479,8 +479,6 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <span>🐂 Bullish Stocks</span>
             </button>
-
-
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
