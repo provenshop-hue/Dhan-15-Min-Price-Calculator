@@ -18,8 +18,8 @@ interface HeaderProps {
   onFetchAll: () => void;
   onDateChange: (newDate: string) => void;
   onLock?: () => void;
-  activeDashboardTab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'heikin_ashi' | 'pdh_pdl' | 'killswitch' | 'ai_backtester' | 'fii_dii_prediction' | 'bullish_stocks';
-  onChangeDashboardTab: (tab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'heikin_ashi' | 'pdh_pdl' | 'killswitch' | 'ai_backtester' | 'fii_dii_prediction' | 'bullish_stocks') => void;
+  activeDashboardTab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'heikin_ashi' | 'pdh_pdl' | 'killswitch' | 'ai_backtester' | 'fii_dii_prediction' | 'bullish_stocks' | 'strike_price';
+  onChangeDashboardTab: (tab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'heikin_ashi' | 'pdh_pdl' | 'killswitch' | 'ai_backtester' | 'fii_dii_prediction' | 'bullish_stocks' | 'strike_price') => void;
   // Auto-Fetch Props
   isAutoFetchEnabled?: boolean;
   onToggleAutoFetch?: () => void;
@@ -478,6 +478,17 @@ export const Header: React.FC<HeaderProps> = ({
               }`}
             >
               <span>🐂 Bullish Stocks</span>
+            </button>
+
+            <button
+              onClick={() => onChangeDashboardTab('strike_price')}
+              className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer ${
+                activeDashboardTab === 'strike_price'
+                  ? 'bg-indigo-600 text-white shadow-md ring-2 ring-indigo-300'
+                  : 'bg-indigo-50 text-indigo-900 border border-indigo-300 hover:bg-indigo-100'
+              }`}
+            >
+              <span>📊 Strike Price</span>
             </button>
           </div>
 
