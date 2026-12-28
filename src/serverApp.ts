@@ -2730,37 +2730,10 @@ Return ONLY a JSON array of objects with this schema:
         return res.json({ success: true, strikes: results });
       }
 
-      // Fallback
-      const strikesToQuery = Array.isArray(req.body.strikes) ? req.body.strikes.slice(0, 10) : [];
-      const fallbackResults = strikesToQuery.map((item: any, idx: number) => {
-        const isCe = item.type === 'CE';
-        const moneyness = item.strike - currentSpot;
-        const baseOpen = Math.max(5, Math.abs(isCe ? -moneyness * 0.35 + 200 : moneyness * 0.35 + 200));
-        const isOpenLow = idx % 3 === 0;
-        const isOpenHigh = idx % 5 === 0 && !isOpenLow;
-        const open = Math.round(baseOpen * 10) / 10;
-        const low = isOpenLow ? open : Math.round((open * 0.95) * 10) / 10;
-        const high = isOpenHigh ? open : Math.round((open * 1.05) * 10) / 10;
-        const close = Math.round(((open + high + low) / 3) * 10) / 10;
-
-        return {
-          symbol: `${sym} ${item.strike} ${item.type}`,
-          strikePrice: item.strike,
-          optionType: item.type,
-          securityId: `opt_${item.strike}_${item.type}`,
-          open,
-          high,
-          low,
-          close,
-          isOpenEqualLow: isOpenLow,
-          isOpenEqualHigh: isOpenHigh,
-          ltp: close,
-          volume: 15000,
-          timeStr: '09:15 AM'
-        };
+      return res.status(404).json({
+        success: false,
+        error: `Unable to fetch real option strike OHLC data from Dhan API for ${sym} on ${tradingDate}.`
       });
-
-      return res.json({ success: true, strikes: fallbackResults });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err.message || 'Failed to fetch accurate option chain OHLC from Dhan API' });
     }

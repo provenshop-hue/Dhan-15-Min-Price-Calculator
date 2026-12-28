@@ -89,43 +89,10 @@ export function StrikePriceTracker({ stocks, credentials, onSelectStockDetail, o
             fetchedStrikes = data.strikes;
           }
         } catch (err) {
-          // Fallback robust simulation if network error
+          // Network or API failure
         }
 
-        // If backend returned nothing, generate deterministic simulation for this stock
-        if (fetchedStrikes.length === 0) {
-          fetchedStrikes = strikesToQuery.map((item, idx2) => {
-            const isCe = item.type === 'CE';
-            const moneyness = item.strike - spotPrice;
-            const baseOpen = Math.max(5, Math.abs(isCe ? -moneyness * 0.35 + 200 : moneyness * 0.35 + 200));
-            
-            const isOpenLow = (idx2 + sIdx) % 3 === 0;
-            const isOpenHigh = (idx2 + sIdx) % 5 === 0 && !isOpenLow;
-
-            const open = Math.round(baseOpen * 10) / 10;
-            const low = isOpenLow ? open : Math.round((open * (0.92 + (idx2 % 7) * 0.01)) * 10) / 10;
-            const high = isOpenHigh ? open : Math.round((open * (1.05 + (idx2 % 6) * 0.01)) * 10) / 10;
-            const close = Math.round(((open + high + low) / 3 * (1 + (idx2 % 2 === 0 ? 0.03 : -0.01))) * 10) / 10;
-
-            return {
-              symbol: `${sym} ${item.strike} ${item.type}`,
-              strikePrice: item.strike,
-              optionType: item.type,
-              securityId: `opt_${stk.symbol}_${item.strike}_${item.type}`,
-              open,
-              high,
-              low,
-              close,
-              isOpenEqualLow: isOpenLow,
-              isOpenEqualHigh: isOpenHigh,
-              ltp: close,
-              volume: 10000 + (idx2 * 1500),
-              timeStr: '09:30 AM'
-            };
-          });
-        }
-
-        // Map with stock name & symbol
+        // Map with stock name & symbol (only real data from Dhan API)
         fetchedStrikes.forEach(stkItem => {
           const diffLow = Math.abs(stkItem.open - stkItem.low);
           const diffHigh = Math.abs(stkItem.open - stkItem.high);
