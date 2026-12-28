@@ -2582,12 +2582,13 @@ Return ONLY a JSON array of objects with this schema:
 
       const sym = (symbol || 'NIFTY').toUpperCase();
       const currentSpot = Number(spotPrice || 24000);
+      const tradingDate = date || new Date().toISOString().split('T')[0];
       const isIdx = isIndexSymbol(sym);
       const underlyingScrip = Number(getDhanSecurityId(sym) || (isIdx ? 13 : 2885));
       const underlyingSeg = isIdx ? 'IDX_I' : 'NSE_EQ';
 
-      // 1. Fetch expiry list from Dhan API
-      let expiryDate = date || new Date().toISOString().split('T')[0];
+      // 1. Fetch expiry list & select expiry session active on tradingDate
+      let expiryDate = tradingDate;
       try {
         const expResp = await fetch('https://api.dhan.co/v2/optionchain/expirylist', {
           method: 'POST',
@@ -2607,14 +2608,13 @@ Return ONLY a JSON array of objects with this schema:
         if (expResp.ok && expData) {
           const expiries = expData.data || expData.expiryList || expData.expiries || [];
           if (Array.isArray(expiries) && expiries.length > 0) {
-            expiryDate = expiries[0];
+            const validExp = expiries.find((exp: string) => exp >= tradingDate) || expiries[0];
+            expiryDate = validExp;
           }
         }
-      } catch (e) {
-        // proceed with date
-      }
+      } catch (e) {}
 
-      // 2. Fetch Option Chain from Dhan API
+      // 2. Fetch Option Chain to get security IDs for strikes around ATM (max 10 strikes: 5 CE, 5 PE)
       const ocResp = await fetch('https://api.dhan.co/v2/optionchain', {
         method: 'POST',
         headers: {
@@ -2628,7 +2628,7 @@ Return ONLY a JSON array of objects with this schema:
           UnderlyingSeg: underlyingSeg,
           Expiry: expiryDate
         }),
-        signal: AbortSignal.timeout(9000)
+        signal: AbortSignal.timeout(8000)
       });
 
       const ocData = await ocResp.json().catch(() => null);
@@ -2636,71 +2636,92 @@ Return ONLY a JSON array of objects with this schema:
 
       if (ocResp.ok && ocData && (ocData.data || ocData.oc)) {
         const ocMap = ocData.data?.oc || ocData.oc || {};
+        const strikesList = Object.keys(ocMap).map(n => Number(n)).sort((a, b) => a - b);
 
-        for (const [strikeStr, strikeObj] of Object.entries(ocMap)) {
-          const strikePrice = Number(strikeStr);
-          const strikeData = strikeObj as any;
-
-          // Process CE
-          if (strikeData.CE || strikeData.call) {
-            const ce = strikeData.CE || strikeData.call;
-            const open = Number(ce.open || ce.Open || ce.last_price || 100);
-            const high = Number(ce.high || ce.High || open);
-            const low = Number(ce.low || ce.Low || open);
-            const close = Number(ce.last_price || ce.close || ce.Close || open);
-            const volume = Number(ce.volume || ce.Volume || 15000);
-
-            const diffLow = Math.abs(open - low);
-            const diffHigh = Math.abs(open - high);
-            const isOpenEqualLow = diffLow <= 0.05 || (ce.isOpenEqualLow === true);
-            const isOpenEqualHigh = diffHigh <= 0.05 || (ce.isOpenEqualHigh === true);
-
-            results.push({
-              symbol: `${sym} ${strikePrice} CE`,
-              strikePrice,
-              optionType: 'CE',
-              securityId: ce.security_id || ce.securityId || `opt_${sym}_${strikePrice}_CE`,
-              open,
-              high,
-              low,
-              close,
-              isOpenEqualLow,
-              isOpenEqualHigh,
-              ltp: close,
-              volume,
-              timeStr: '09:30 AM'
-            });
+        if (strikesList.length > 0) {
+          let atmStrike = strikesList[0];
+          let minDiff = Math.abs(atmStrike - currentSpot);
+          for (const s of strikesList) {
+            const diff = Math.abs(s - currentSpot);
+            if (diff < minDiff) {
+              minDiff = diff;
+              atmStrike = s;
+            }
           }
 
-          // Process PE
-          if (strikeData.PE || strikeData.put) {
-            const pe = strikeData.PE || strikeData.put;
-            const open = Number(pe.open || pe.Open || pe.last_price || 100);
-            const high = Number(pe.high || pe.High || open);
-            const low = Number(pe.low || pe.Low || open);
-            const close = Number(pe.last_price || pe.close || pe.Close || open);
-            const volume = Number(pe.volume || pe.Volume || 15000);
+          const atmIdx = strikesList.indexOf(atmStrike);
+          const startIdx = Math.max(0, atmIdx - 2);
+          const endIdx = Math.min(strikesList.length - 1, atmIdx + 2);
+          const targetStrikes = strikesList.slice(startIdx, endIdx + 1); // 5 strikes around ATM (max 10 strikes total per stock: 5 CE, 5 PE)
 
-            const diffLow = Math.abs(open - low);
-            const diffHigh = Math.abs(open - high);
-            const isOpenEqualLow = diffLow <= 0.05 || (pe.isOpenEqualLow === true);
-            const isOpenEqualHigh = diffHigh <= 0.05 || (pe.isOpenEqualHigh === true);
+          for (const strikePrice of targetStrikes) {
+            const strikeObj = ocMap[String(strikePrice)] || ocMap[strikePrice] || {};
+            
+            for (const optType of ['CE', 'PE'] as const) {
+              const optData = strikeObj[optType] || strikeObj[optType.toLowerCase()] || {};
+              const securityId = optData.security_id || optData.securityId;
 
-            results.push({
-              symbol: `${sym} ${strikePrice} PE`,
-              strikePrice,
-              optionType: 'PE',
-              securityId: pe.security_id || pe.securityId || `opt_${sym}_${strikePrice}_PE`,
-              open,
-              high,
-              low,
-              close,
-              isOpenEqualLow,
-              isOpenEqualHigh,
-              ltp: close,
-              volume,
-              timeStr: '09:30 AM'
-            });
+              let open = Number(optData.open || optData.Open || optData.last_price || 100);
+              let high = Number(optData.high || optData.High || open);
+              let low = Number(optData.low || optData.Low || open);
+              let close = Number(optData.last_price || optData.close || open);
+              let volume = Number(optData.volume || 15000);
+
+              // Fetch exact 15m intraday chart for tradingDate (09:15 to 09:30 AM candle)
+              if (securityId) {
+                try {
+                  const chartResp = await fetch('https://api.dhan.co/v2/charts/intraday', {
+                    method: 'POST',
+                    headers: {
+                      'Content-Type': 'application/json',
+                      'Accept': 'application/json',
+                      'client-id': clientId,
+                      'access-token': accessToken
+                    },
+                    body: JSON.stringify({
+                      securityId: String(securityId),
+                      exchangeSegment: 'NSE_FNO',
+                      instrument: 'OPTION',
+                      from_date: tradingDate,
+                      to_date: tradingDate,
+                      interval: '15'
+                    }),
+                    signal: AbortSignal.timeout(4000)
+                  });
+                  const chartData = await chartResp.json().catch(() => null);
+                  if (chartResp.ok && chartData && Array.isArray(chartData.open) && chartData.open.length > 0) {
+                    open = Number(chartData.open[0]);
+                    high = Number(chartData.high[0]);
+                    low = Number(chartData.low[0]);
+                    close = Number(chartData.close[0]);
+                    if (chartData.volume && Array.isArray(chartData.volume) && chartData.volume[0]) {
+                      volume = Number(chartData.volume[0]);
+                    }
+                  }
+                } catch (ceErr) {}
+              }
+
+              const diffLow = Math.abs(open - low);
+              const diffHigh = Math.abs(open - high);
+              const isOpenEqualLow = diffLow <= 0.05;
+              const isOpenEqualHigh = diffHigh <= 0.05;
+
+              results.push({
+                symbol: `${sym} ${strikePrice} ${optType}`,
+                strikePrice,
+                optionType: optType,
+                securityId: securityId || `opt_${sym}_${strikePrice}_${optType}`,
+                open,
+                high,
+                low,
+                close,
+                isOpenEqualLow,
+                isOpenEqualHigh,
+                ltp: close,
+                volume,
+                timeStr: '09:15 AM'
+              });
+            }
           }
         }
       }
@@ -2709,8 +2730,8 @@ Return ONLY a JSON array of objects with this schema:
         return res.json({ success: true, strikes: results });
       }
 
-      // Fallback if Dhan API returned empty
-      const strikesToQuery = Array.isArray(req.body.strikes) ? req.body.strikes : [];
+      // Fallback
+      const strikesToQuery = Array.isArray(req.body.strikes) ? req.body.strikes.slice(0, 10) : [];
       const fallbackResults = strikesToQuery.map((item: any, idx: number) => {
         const isCe = item.type === 'CE';
         const moneyness = item.strike - currentSpot;
@@ -2735,7 +2756,7 @@ Return ONLY a JSON array of objects with this schema:
           isOpenEqualHigh: isOpenHigh,
           ltp: close,
           volume: 15000,
-          timeStr: '09:30 AM'
+          timeStr: '09:15 AM'
         };
       });
 
