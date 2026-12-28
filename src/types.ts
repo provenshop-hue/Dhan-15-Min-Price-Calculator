@@ -1321,8 +1321,7 @@ export type DashboardTab =
   | 'killswitch'
   | 'ai_backtester'
   | 'fii_dii_prediction'
-  | 'bullish_stocks'
-  | 'strike_price';
+  | 'bullish_stocks';
 
 
 

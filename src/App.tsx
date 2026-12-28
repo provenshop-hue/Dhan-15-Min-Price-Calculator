@@ -39,7 +39,7 @@ import { AiChatBacktester } from './components/AiChatBacktester';
 import { FiiDiiPredictorHub } from './components/FiiDiiPredictorHub';
 import { BullishStocksScannerModule } from './components/BullishStocksScannerModule';
 import { ModulePasswordGate } from './components/ModulePasswordGate';
-import { StrikePriceTracker } from './components/StrikePriceTracker';
+
 import { getDhanSecurityId, isIndexSymbol } from './data/dhanSecurityMap';
 import { INITIAL_STOCKS, StockItem } from './data/stocks';
 import { StockCalculated, DhanApiCredentials, TrendFilterType, FadedStockRecord, StockTradeJourney, IdealOptionTrade } from './types';
@@ -247,7 +247,7 @@ export default function App() {
 
 
   // Active Dashboard View Tab
-  const [activeDashboardTab, setActiveDashboardTab] = useState<'cpr_scanner' | 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'bb_mean_reversal' | 'super_trend_color_change' | 'heikin_ashi' | 'pdh_pdl' | 'killswitch' | 'ai_backtester' | 'fii_dii_prediction' | 'bullish_stocks' | 'strike_price'>('gann');
+  const [activeDashboardTab, setActiveDashboardTab] = useState<'cpr_scanner' | 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'bb_mean_reversal' | 'super_trend_color_change' | 'heikin_ashi' | 'pdh_pdl' | 'killswitch' | 'ai_backtester' | 'fii_dii_prediction' | 'bullish_stocks'>('gann');
 
   const [isAiBacktesterUnlocked, setIsAiBacktesterUnlocked] = useState<boolean>(() => {
     return sessionStorage.getItem('ai_backtester_module_unlocked') === 'true';
@@ -2151,14 +2151,7 @@ export default function App() {
             onOpenPositionSizer={(s) => handleOpenPositionSizer(s)}
             onOpenSettings={() => setIsSettingsOpen(true)}
           />
-        ) : activeDashboardTab === 'strike_price' ? (
-          /* Strike Price Open = High / Low Tracker Module */
-          <StrikePriceTracker
-            stocks={stocks}
-            credentials={credentials}
-            onSelectStockDetail={(s) => setSelectedDetailStock(s)}
-            onOpenPositionSizer={(s) => handleOpenPositionSizer(s)}
-          />
+
         ) : (
           /* Dedicated AI BTST & STBT Gap Prediction Hub */
           <BtstPredictionHub
