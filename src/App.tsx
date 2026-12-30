@@ -39,6 +39,7 @@ import { AiChatBacktester } from './components/AiChatBacktester';
 import { FiiDiiPredictorHub } from './components/FiiDiiPredictorHub';
 import { BullishStocksScannerModule } from './components/BullishStocksScannerModule';
 import { ModulePasswordGate } from './components/ModulePasswordGate';
+import { ElevenFifteenBuySellScanner } from './components/ElevenFifteenBuySellScanner';
 import { getDhanSecurityId, isIndexSymbol } from './data/dhanSecurityMap';
 import { INITIAL_STOCKS, StockItem } from './data/stocks';
 import { StockCalculated, DhanApiCredentials, TrendFilterType, FadedStockRecord, StockTradeJourney, IdealOptionTrade } from './types';
@@ -246,7 +247,7 @@ export default function App() {
 
 
   // Active Dashboard View Tab
-  const [activeDashboardTab, setActiveDashboardTab] = useState<'cpr_scanner' | 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'bb_mean_reversal' | 'super_trend_color_change' | 'heikin_ashi' | 'pdh_pdl' | 'killswitch' | 'ai_backtester' | 'fii_dii_prediction' | 'bullish_stocks'>('gann');
+  const [activeDashboardTab, setActiveDashboardTab] = useState<'cpr_scanner' | 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'bb_mean_reversal' | 'super_trend_color_change' | 'heikin_ashi' | 'pdh_pdl' | 'killswitch' | 'ai_backtester' | 'fii_dii_prediction' | 'bullish_stocks' | 'eleven_fifteen'>('gann');
 
   const [isAiBacktesterUnlocked, setIsAiBacktesterUnlocked] = useState<boolean>(() => {
     return sessionStorage.getItem('ai_backtester_module_unlocked') === 'true';
@@ -2149,6 +2150,14 @@ export default function App() {
             onSelectStockDetail={(s) => setSelectedDetailStock(s)}
             onOpenPositionSizer={(s) => handleOpenPositionSizer(s)}
             onOpenSettings={() => setIsSettingsOpen(true)}
+          />
+        ) : activeDashboardTab === 'eleven_fifteen' ? (
+          /* 11.15 Buy or Sell (1-Hour Timeframe Engine) */
+          <ElevenFifteenBuySellScanner
+            stocks={stocks}
+            credentials={credentials}
+            onSelectStockDetail={(s) => setSelectedDetailStock(s)}
+            onOpenPositionSizer={(s) => handleOpenPositionSizer(s)}
           />
         ) : (
           /* Dedicated AI BTST & STBT Gap Prediction Hub */
