@@ -2,14 +2,17 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertCircle,
+  AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
   BarChart3,
+  Brain,
   Calendar,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
+  Compass,
   Download,
   History,
   Key,
@@ -35,6 +38,8 @@ import {
   FiiDiiDailyPrediction,
   FiiDiiIstGateStatus,
   FiiDiiLatestResponse,
+  FiiDiiSuperAiAnalysis,
+  FiiDiiSuperAiAnalysisResponse,
   FiiDiiVerdict,
 } from '../types';
 
@@ -140,13 +145,29 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
   const [simFiiFut, setSimFiiFut] = useState<string>('');
 
   // Module sub-view & AI Chat (180D Query) state
-  const [activeSubTab, setActiveSubTab] = useState<'predictor' | 'trend_analyzer' | 'ai_chat' | 'long_short_history' | 'hedging_filter'>('predictor');
+  const [activeSubTab, setActiveSubTab] = useState<'predictor' | 'trend_analyzer' | 'ai_chat' | 'long_short_history' | 'hedging_filter' | 'analysis'>('predictor');
   const [lsHistoryFilter, setLsHistoryFilter] = useState<'ALL' | 'BULLISH' | 'BEARISH' | 'EXTREME_LONG' | 'EXTREME_SHORT'>('ALL');
   const [hedgingTableFilter, setHedgingTableFilter] = useState<'ALL' | 'TRAPS_FILTERED' | 'UNHEDGED_BULLISH' | 'UNHEDGED_BEARISH' | 'EXPIRY_NOISE'>('ALL');
   const [chatInput, setChatInput] = useState<string>('');
   const [chatMessages, setChatMessages] = useState<FiiDiiChatMessage[]>([]);
   const [isSendingChat, setIsSendingChat] = useState<boolean>(false);
   const chatBottomRef = React.useRef<HTMLDivElement | null>(null);
+
+  // Super AI Daily Analysis state (cached per trading session date)
+  const [superAiCache, setSuperAiCache] = useState<Record<string, FiiDiiSuperAiAnalysis>>(() => {
+    try {
+      const raw = localStorage.getItem('fii_dii_super_ai_analyses_v1');
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
+  const [isRunningSuperAi, setIsRunningSuperAi] = useState<boolean>(false);
+  const [superAiError, setSuperAiError] = useState<string | null>(null);
+  const [selectedAnalysisDate, setSelectedAnalysisDate] = useState<string>('');
+  const autoAttemptedDatesRef = React.useRef<Set<string>>(new Set());
 
   // Collective Date / Week Trend Analyzer state
   const [collectiveMode, setCollectiveMode] = useState<'date' | 'week' | 'range'>('week');
@@ -166,6 +187,70 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
   const [collectiveResult, setCollectiveResult] = useState<FiiDiiCollectiveAnalysisResponse | null>(null);
   const [isAnalyzingCollective, setIsAnalyzingCollective] = useState(false);
   const [collectiveError, setCollectiveError] = useState<string | null>(null);
+
+  const persistSuperAiCache = (next: Record<string, FiiDiiSuperAiAnalysis>) => {
+    setSuperAiCache(next);
+    try {
+      localStorage.setItem('fii_dii_super_ai_analyses_v1', JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
+  const handleRunSuperAiAnalysis = async (params?: {
+    daily?: FiiDiiDailyPrediction;
+    date?: string;
+    force?: boolean;
+  }) => {
+    const targetDate = params?.daily?.date || params?.date || selectedAnalysisDate || latestPrediction?.date;
+    if (targetDate && !params?.force && superAiCache[targetDate]) {
+      setSelectedAnalysisDate(targetDate);
+      setSuperAiError(null);
+      return;
+    }
+
+    if (targetDate) {
+      setSelectedAnalysisDate(targetDate);
+    }
+    setIsRunningSuperAi(true);
+    setSuperAiError(null);
+    try {
+      const res = await fetch('/api/fii-dii/super-ai-analysis', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          daily: params?.daily,
+          date: params?.daily ? undefined : targetDate || undefined,
+          recentRows: backtestData?.rows?.slice(0, 10),
+          clientId: credentials.clientId,
+          accessToken: credentials.accessToken,
+        }),
+      });
+      const data: FiiDiiSuperAiAnalysisResponse = await res.json();
+      if (data.gateStatus) {
+        setGateStatus(data.gateStatus);
+      }
+      if (!res.ok || !data.success || !data.analysis) {
+        setSuperAiError(data.error || 'Super AI could not complete the analysis for this session.');
+        return;
+      }
+      const result = data.analysis;
+      setSelectedAnalysisDate(result.date);
+      setSuperAiCache((prev) => {
+        const next = { ...prev, [result.date]: result };
+        try {
+          localStorage.setItem('fii_dii_super_ai_analyses_v1', JSON.stringify(next));
+        } catch {
+          // ignore storage quota errors
+        }
+        return next;
+      });
+    } catch (err: any) {
+      setSuperAiError(err?.message || 'Network error running Super AI analysis.');
+    } finally {
+      setIsRunningSuperAi(false);
+    }
+  };
 
   const fetchGateStatus = async () => {
     try {
@@ -214,9 +299,11 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
 
       setLatestPrediction(data.latest);
       setSelectedCalendarDate(data.latest.date);
+      setSelectedAnalysisDate(data.latest.date);
       setSimFiiCash(String(data.latest.fiiCash));
       setSimDiiCash(String(data.latest.diiCash));
       setSimFiiFut(String(data.latest.fiiIndexFutures));
+      void handleRunSuperAiAnalysis({ daily: data.latest, force: true });
     } catch (err: any) {
       setLatestError(err?.message || 'Network error while fetching Dhan HQ & FII/DII data.');
     } finally {
@@ -249,9 +336,11 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
         return;
       }
       setLatestPrediction(data.latest);
+      setSelectedAnalysisDate(data.latest.date);
       setSimFiiCash(String(data.latest.fiiCash));
       setSimDiiCash(String(data.latest.diiCash));
       setSimFiiFut(String(data.latest.fiiIndexFutures));
+      void handleRunSuperAiAnalysis({ daily: data.latest });
     } catch (err: any) {
       setLatestError(err?.message || 'Network error looking up selected calendar date.');
     } finally {
@@ -308,6 +397,47 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
     handleRunBacktest(30);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Available dates for Super AI Analysis selector (newest first)
+  const analysisDateOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    if (latestPrediction?.date) {
+      map.set(latestPrediction.date, latestPrediction.displayDate);
+    }
+    (backtestData?.rows || []).forEach((r) => {
+      if (r.date && !map.has(r.date)) {
+        map.set(r.date, r.displayDate);
+      }
+    });
+    (Object.values(superAiCache) as FiiDiiSuperAiAnalysis[]).forEach((item) => {
+      if (item.date && !map.has(item.date)) {
+        map.set(item.date, item.displayDate);
+      }
+    });
+    return Array.from(map.entries())
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([date, displayDate]) => ({ date, displayDate }));
+  }, [latestPrediction, backtestData, superAiCache]);
+
+  const savedAnalysesList = useMemo(() => {
+    return (Object.values(superAiCache) as FiiDiiSuperAiAnalysis[]).sort((a, b) => b.date.localeCompare(a.date));
+  }, [superAiCache]);
+
+  const activeAnalysisDate = selectedAnalysisDate || latestPrediction?.date || analysisDateOptions[0]?.date || '';
+  const activeAnalysis = activeAnalysisDate ? superAiCache[activeAnalysisDate] || null : null;
+
+  // Automatically trigger Super AI once when entering the Analysis tab for an unanalyzed session
+  useEffect(() => {
+    if (activeSubTab !== 'analysis') return;
+    if (isRunningSuperAi) return;
+    if (!activeAnalysisDate) return;
+    if (superAiCache[activeAnalysisDate]) return;
+    if (autoAttemptedDatesRef.current.has(activeAnalysisDate)) return;
+    autoAttemptedDatesRef.current.add(activeAnalysisDate);
+    const matchingDaily = latestPrediction?.date === activeAnalysisDate ? latestPrediction : undefined;
+    void handleRunSuperAiAnalysis({ daily: matchingDaily, date: activeAnalysisDate });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSubTab, activeAnalysisDate]);
 
   const filteredBacktestRows: FiiDiiBacktestRow[] = useMemo(() => {
     const rows = backtestData?.rows || [];
@@ -773,6 +903,27 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
           >
             <ShieldCheck className="w-3.5 h-3.5" />
             <span>Hedging &amp; OI Filter</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('analysis')}
+            className={`flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+              activeSubTab === 'analysis'
+                ? 'bg-indigo-700 text-white border-indigo-700 shadow-xs'
+                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+            }`}
+          >
+            <Brain className="w-3.5 h-3.5" />
+            <span>Analysis</span>
+            {savedAnalysesList.length > 0 && (
+              <span
+                className={`ml-1 px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums ${
+                  activeSubTab === 'analysis' ? 'bg-indigo-500 text-white' : 'bg-indigo-50 text-indigo-700'
+                }`}
+              >
+                {savedAnalysesList.length}
+              </span>
+            )}
           </button>
         </div>
 
@@ -2495,6 +2646,503 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
                     ))}
                   </tbody>
                 </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeSubTab === 'analysis' && (
+        <div className="space-y-5">
+          {/* Top Control Bar */}
+          <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 flex items-center space-x-2">
+                  <Brain className="w-4 h-4 text-indigo-700" />
+                  <span>Super AI Institutional Analysis</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Reads each session&apos;s FII/DII cash, futures, participant OI, VIX, and global cues to estimate bullish vs bearish odds and the first 60 minutes (09:15–10:15 AM IST) opening move.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {analysisDateOptions.length > 0 && (
+                  <select
+                    value={activeAnalysisDate}
+                    onChange={(e) => {
+                      const picked = e.target.value;
+                      setSelectedAnalysisDate(picked);
+                      setSuperAiError(null);
+                      if (!superAiCache[picked]) {
+                        const matchingDaily = latestPrediction?.date === picked ? latestPrediction : undefined;
+                        void handleRunSuperAiAnalysis({ daily: matchingDaily, date: picked });
+                      }
+                    }}
+                    className="px-3 py-1.5 text-xs font-medium bg-slate-50 border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    aria-label="Select session date for Super AI analysis"
+                  >
+                    {analysisDateOptions.map((opt) => (
+                      <option key={opt.date} value={opt.date}>
+                        {opt.displayDate} {superAiCache[opt.date] ? '• Analyzed' : ''}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <button
+                  type="button"
+                  disabled={isRunningSuperAi}
+                  onClick={() => {
+                    const matchingDaily = latestPrediction?.date === activeAnalysisDate ? latestPrediction : undefined;
+                    void handleRunSuperAiAnalysis({
+                      daily: matchingDaily,
+                      date: activeAnalysisDate || undefined,
+                      force: true,
+                    });
+                  }}
+                  className={`flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                    isRunningSuperAi
+                      ? 'bg-indigo-100 text-indigo-500 border border-indigo-200 cursor-wait'
+                      : 'bg-indigo-700 hover:bg-indigo-800 text-white shadow-xs'
+                  }`}
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isRunningSuperAi ? 'animate-spin' : ''}`} />
+                  <span>
+                    {isRunningSuperAi
+                      ? 'Analyzing with Super AI...'
+                      : activeAnalysis
+                        ? 'Re-analyze Session'
+                        : 'Run Super AI Analysis'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {savedAnalysesList.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-3 border-t border-slate-100">
+                <span className="text-[11px] font-semibold text-slate-500 mr-1">Saved Daily Analyses:</span>
+                {savedAnalysesList.slice(0, 10).map((item) => {
+                  const isActive = item.date === activeAnalysisDate;
+                  const leansBull = item.bullishPct > item.bearishPct;
+                  const leansBear = item.bearishPct > item.bullishPct;
+                  return (
+                    <button
+                      key={item.date}
+                      type="button"
+                      onClick={() => {
+                        setSelectedAnalysisDate(item.date);
+                        setSuperAiError(null);
+                      }}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer tabular-nums ${
+                        isActive
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span>{item.displayDate}</span>
+                      <span
+                        className={`ml-1.5 ${
+                          isActive
+                            ? leansBull
+                              ? 'text-emerald-300'
+                              : leansBear
+                                ? 'text-rose-300'
+                                : 'text-slate-300'
+                            : leansBull
+                              ? 'text-emerald-700'
+                              : leansBear
+                                ? 'text-rose-700'
+                                : 'text-slate-500'
+                        }`}
+                      >
+                        {item.bullishPct}%B / {item.bearishPct}%S
+                      </span>
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    autoAttemptedDatesRef.current.clear();
+                    persistSuperAiCache({});
+                  }}
+                  className="ml-auto flex items-center space-x-1 px-2 py-1 text-[11px] font-medium text-slate-500 hover:text-rose-700 cursor-pointer"
+                  title="Clear saved daily analyses"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>Clear History</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {superAiError && (
+            <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 flex items-start space-x-2.5 text-rose-900 text-xs">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-bold">Super AI analysis could not run</p>
+                <p className="text-rose-800">{superAiError}</p>
+              </div>
+            </div>
+          )}
+
+          {isRunningSuperAi && !activeAnalysis ? (
+            <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-3 shadow-xs">
+              <RefreshCw className="w-6 h-6 text-indigo-600 animate-spin mx-auto" />
+              <p className="text-sm font-bold text-slate-900">
+                Super AI is reading institutional positioning for {activeAnalysisDate || 'latest session'}...
+              </p>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                Weighing cash flows, index futures, participant OI, hedging traps, India VIX, and overnight global cues to forecast full-day odds and the opening 60 minutes.
+              </p>
+            </div>
+          ) : !activeAnalysis ? (
+            <div className="bg-slate-50 border border-dashed border-slate-300 rounded-xl p-10 text-center space-y-3">
+              <Brain className="w-7 h-7 text-indigo-500 mx-auto" />
+              <p className="text-sm font-bold text-slate-800">No Super AI analysis selected yet</p>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                Click &ldquo;Run Super AI Analysis&rdquo; above or fetch any trading day&apos;s data from the header or calendar. Super AI automatically evaluates each newly fetched day.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-5">
+              {/* 2-Column Hero: Overall Bullish/Bearish % + First 60 Minutes Forecast */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                {/* Left Card: Overall Next-Session Odds */}
+                <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                        Next-Session Probability Split
+                      </p>
+                      <h4 className="text-sm font-bold text-slate-900 mt-0.5">
+                        Post-{activeAnalysis.displayDate} Institutional Thesis
+                      </h4>
+                    </div>
+                    <div className="flex flex-col items-end gap-1">
+                      <span
+                        className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold border ${
+                          activeAnalysis.overallStance.includes('BULLISH')
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : activeAnalysis.overallStance.includes('BEARISH')
+                              ? 'bg-rose-50 text-rose-800 border-rose-200'
+                              : 'bg-slate-100 text-slate-800 border-slate-200'
+                        }`}
+                      >
+                        {activeAnalysis.overallStance}
+                      </span>
+                      <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wide">
+                        Confidence: {activeAnalysis.confidenceLevel}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Big Bullish vs Bearish Percentages */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="bg-emerald-50/80 border border-emerald-200 rounded-lg p-3.5">
+                      <div className="flex items-center justify-between text-emerald-800 text-xs font-semibold">
+                        <span>Bullish Probability</span>
+                        <TrendingUp className="w-4 h-4" />
+                      </div>
+                      <p className="text-4xl font-extrabold font-mono tabular-nums text-emerald-700 mt-1">
+                        {activeAnalysis.bullishPct}%
+                      </p>
+                    </div>
+                    <div className="bg-rose-50/80 border border-rose-200 rounded-lg p-3.5">
+                      <div className="flex items-center justify-between text-rose-800 text-xs font-semibold">
+                        <span>Bearish Probability</span>
+                        <TrendingDown className="w-4 h-4" />
+                      </div>
+                      <p className="text-4xl font-extrabold font-mono tabular-nums text-rose-700 mt-1">
+                        {activeAnalysis.bearishPct}%
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Dual Horizontal Bar */}
+                  <div className="space-y-1.5">
+                    <div className="h-3.5 w-full rounded-full overflow-hidden flex bg-slate-100 border border-slate-200">
+                      <div
+                        className="bg-emerald-500 h-full transition-all duration-300"
+                        style={{ width: `${activeAnalysis.bullishPct}%` }}
+                      />
+                      <div
+                        className="bg-rose-500 h-full transition-all duration-300"
+                        style={{ width: `${activeAnalysis.bearishPct}%` }}
+                      />
+                    </div>
+                    <div className="flex justify-between text-[11px] font-mono tabular-nums text-slate-600">
+                      <span>Bulls {activeAnalysis.bullishPct}%</span>
+                      <span>Bears {activeAnalysis.bearishPct}%</span>
+                    </div>
+                  </div>
+
+                  <p className="text-xs leading-relaxed text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-3">
+                    {activeAnalysis.executiveSummary}
+                  </p>
+                </div>
+
+                {/* Right Card: First 60 Minutes (09:15 - 10:15 AM IST) Initial Move */}
+                <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center space-x-1">
+                        <Clock className="w-3.5 h-3.5 text-indigo-600" />
+                        <span>First 60 Minutes · 09:15–10:15 AM IST</span>
+                      </p>
+                      <h4 className="text-sm font-bold text-slate-900 mt-0.5">
+                        Predicted Initial Opening Move
+                      </h4>
+                    </div>
+                    <span
+                      className={`px-2.5 py-1 rounded-md text-xs font-extrabold border ${
+                        activeAnalysis.first60MinMove === 'BULLISH'
+                          ? 'bg-emerald-600 text-white border-emerald-700'
+                          : activeAnalysis.first60MinMove === 'BEARISH'
+                            ? 'bg-rose-600 text-white border-rose-700'
+                            : 'bg-amber-100 text-amber-900 border-amber-300'
+                      }`}
+                    >
+                      {activeAnalysis.first60MinMove === 'BULLISH'
+                        ? 'INITIAL MOVE: BULLISH'
+                        : activeAnalysis.first60MinMove === 'BEARISH'
+                          ? 'INITIAL MOVE: BEARISH'
+                          : 'VOLATILE / CHOPPY'}
+                    </span>
+                  </div>
+
+                  <div
+                    className={`rounded-lg p-4 border ${
+                      activeAnalysis.first60MinMove === 'BULLISH'
+                        ? 'bg-emerald-50 border-emerald-200'
+                        : activeAnalysis.first60MinMove === 'BEARISH'
+                          ? 'bg-rose-50 border-rose-200'
+                          : 'bg-amber-50 border-amber-200'
+                    }`}
+                  >
+                    <p
+                      className={`text-sm font-bold ${
+                        activeAnalysis.first60MinMove === 'BULLISH'
+                          ? 'text-emerald-900'
+                          : activeAnalysis.first60MinMove === 'BEARISH'
+                            ? 'text-rose-900'
+                            : 'text-amber-900'
+                      }`}
+                    >
+                      {activeAnalysis.first60MinHeadline}
+                    </p>
+                    <div className="mt-3 space-y-1.5">
+                      <div className="flex justify-between text-xs font-bold font-mono tabular-nums">
+                        <span className="text-emerald-700">
+                          Opening Bullish: {activeAnalysis.first60MinBullishPct}%
+                        </span>
+                        <span className="text-rose-700">
+                          Opening Bearish: {activeAnalysis.first60MinBearishPct}%
+                        </span>
+                      </div>
+                      <div className="h-3 w-full rounded-full overflow-hidden flex bg-white border border-slate-200">
+                        <div
+                          className="bg-emerald-500 h-full transition-all duration-300"
+                          style={{ width: `${activeAnalysis.first60MinBullishPct}%` }}
+                        />
+                        <div
+                          className="bg-rose-500 h-full transition-all duration-300"
+                          style={{ width: `${activeAnalysis.first60MinBearishPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-indigo-50/60 border border-indigo-200 rounded-lg p-3 space-y-1">
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-indigo-800">
+                      Opening-Hour Playbook (09:15–10:15 AM IST)
+                    </p>
+                    <p className="text-xs leading-relaxed text-slate-800">
+                      {activeAnalysis.first60MinPlaybook}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Compact Context Snapshot Strip */}
+              <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                    Session Data Snapshot Reviewed by Super AI
+                  </h4>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {activeAnalysis.contextSnapshot.isExpiryDay && (
+                      <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold">
+                        Expiry Day
+                      </span>
+                    )}
+                    <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-semibold">
+                      Hedging Intent: {activeAnalysis.contextSnapshot.filteredIntent}
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-semibold">
+                      Formula: {activeAnalysis.contextSnapshot.rawVerdict}
+                    </span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 text-xs">
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                    <p className="text-[10px] text-slate-500 font-semibold">FII Cash</p>
+                    <p className={`font-mono font-bold tabular-nums mt-0.5 ${activeAnalysis.contextSnapshot.fiiCash >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                      {formatCrores(activeAnalysis.contextSnapshot.fiiCash)}
+                    </p>
+                  </div>
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                    <p className="text-[10px] text-slate-500 font-semibold">DII Cash</p>
+                    <p className={`font-mono font-bold tabular-nums mt-0.5 ${activeAnalysis.contextSnapshot.diiCash >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                      {formatCrores(activeAnalysis.contextSnapshot.diiCash)}
+                    </p>
+                  </div>
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                    <p className="text-[10px] text-slate-500 font-semibold">Combined Cash</p>
+                    <p className={`font-mono font-bold tabular-nums mt-0.5 ${activeAnalysis.contextSnapshot.combinedCash >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                      {formatCrores(activeAnalysis.contextSnapshot.combinedCash)}
+                    </p>
+                  </div>
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                    <p className="text-[10px] text-slate-500 font-semibold">FII Idx Fut</p>
+                    <p className={`font-mono font-bold tabular-nums mt-0.5 ${activeAnalysis.contextSnapshot.fiiIndexFutures >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                      {formatCrores(activeAnalysis.contextSnapshot.fiiIndexFutures)}
+                    </p>
+                  </div>
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                    <p className="text-[10px] text-slate-500 font-semibold">FII Stk Fut</p>
+                    <p className={`font-mono font-bold tabular-nums mt-0.5 ${(activeAnalysis.contextSnapshot.fiiStockFutures ?? 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                      {formatCrores(activeAnalysis.contextSnapshot.fiiStockFutures)}
+                    </p>
+                  </div>
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                    <p className="text-[10px] text-slate-500 font-semibold">FII L/S Ratio</p>
+                    <p className="font-mono font-bold tabular-nums text-slate-900 mt-0.5">
+                      {activeAnalysis.contextSnapshot.fiiLongShortRatio !== null
+                        ? activeAnalysis.contextSnapshot.fiiLongShortRatio.toFixed(2)
+                        : '—'}
+                      {activeAnalysis.contextSnapshot.deltaLongShortRatio !== null && (
+                        <span
+                          className={`ml-1 text-[10px] ${
+                            activeAnalysis.contextSnapshot.deltaLongShortRatio >= 0
+                              ? 'text-emerald-700'
+                              : 'text-rose-700'
+                          }`}
+                        >
+                          ({activeAnalysis.contextSnapshot.deltaLongShortRatio >= 0 ? '+' : ''}
+                          {activeAnalysis.contextSnapshot.deltaLongShortRatio.toFixed(2)})
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                    <p className="text-[10px] text-slate-500 font-semibold">India VIX</p>
+                    <p className="font-mono font-bold tabular-nums text-slate-900 mt-0.5">
+                      {activeAnalysis.contextSnapshot.indiaVix !== null
+                        ? activeAnalysis.contextSnapshot.indiaVix.toFixed(2)
+                        : '—'}
+                    </p>
+                  </div>
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                    <p className="text-[10px] text-slate-500 font-semibold">NIFTY vs 20-EMA</p>
+                    <p className="font-mono font-bold tabular-nums text-slate-900 mt-0.5">
+                      {activeAnalysis.contextSnapshot.niftyClose !== null
+                        ? formatPrice(activeAnalysis.contextSnapshot.niftyClose)
+                        : '—'}{' '}
+                      {activeAnalysis.contextSnapshot.niftyAboveEma20 !== null && (
+                        <span
+                          className={`text-[10px] ${
+                            activeAnalysis.contextSnapshot.niftyAboveEma20 ? 'text-emerald-700' : 'text-rose-700'
+                          }`}
+                        >
+                          {activeAnalysis.contextSnapshot.niftyAboveEma20 ? '↑' : '↓'}
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* 3-Column Drivers & Risks */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="bg-white border border-emerald-200 rounded-xl p-4 shadow-xs space-y-2.5">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-800 flex items-center space-x-1.5">
+                    <TrendingUp className="w-3.5 h-3.5" />
+                    <span>Bullish Drivers</span>
+                  </h4>
+                  <ul className="space-y-2">
+                    {activeAnalysis.bullishDrivers.length > 0 ? (
+                      activeAnalysis.bullishDrivers.map((item, idx) => (
+                        <li key={idx} className="text-xs text-slate-700 flex items-start space-x-2 leading-relaxed">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                          <span>{item}</span>
+                        </li>
+                      ))
+                    ) : (
+                      <li className="text-xs text-slate-400">No strong bullish drivers flagged.</li>
+                    )}
+                  </ul>
+                </div>
+
+                <div className="bg-white border border-rose-200 rounded-xl p-4 shadow-xs space-y-2.5">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-rose-800 flex items-center space-x-1.5">
+                    <TrendingDown className="w-3.5 h-3.5" />
+                    <span>Bearish Drivers</span>
+                  </h4>
+                  <ul className="space-y-2">
+                    {activeAnalysis.bearishDrivers.length > 0 ? (
+                      activeAnalysis.bearishDrivers.map((item, idx) => (
+                        <li key={idx} className="text-xs text-slate-700 flex items-start space-x-2 leading-relaxed">
+                          <XCircle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
+                          <span>{item}</span>
+                        </li>
+                      ))
+                    ) : (
+                      <li className="text-xs text-slate-400">No strong bearish drivers flagged.</li>
+                    )}
+                  </ul>
+                </div>
+
+                <div className="bg-white border border-amber-200 rounded-xl p-4 shadow-xs space-y-2.5">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-amber-800 flex items-center space-x-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    <span>Risks &amp; Traps to Watch</span>
+                  </h4>
+                  <ul className="space-y-2">
+                    {activeAnalysis.riskWarnings.length > 0 ? (
+                      activeAnalysis.riskWarnings.map((item, idx) => (
+                        <li key={idx} className="text-xs text-slate-700 flex items-start space-x-2 leading-relaxed">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                          <span>{item}</span>
+                        </li>
+                      ))
+                    ) : (
+                      <li className="text-xs text-slate-400">No major hedging traps detected.</li>
+                    )}
+                  </ul>
+                </div>
+              </div>
+
+              {/* Tactical Execution Plan */}
+              <div className="bg-slate-900 text-white rounded-xl p-5 shadow-xs space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-indigo-300 flex items-center space-x-1.5">
+                    <Compass className="w-4 h-4" />
+                    <span>Tactical Execution &amp; Confirmation Plan</span>
+                  </h4>
+                  <span className="text-[10px] text-slate-400 font-mono">
+                    {activeAnalysis.analystLabel} ·{' '}
+                    {new Date(activeAnalysis.analyzedAt).toLocaleTimeString('en-IN', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                </div>
+                <p className="text-xs leading-relaxed text-slate-200">
+                  {activeAnalysis.keyLevelsAndPlan}
+                </p>
               </div>
             </div>
           )}

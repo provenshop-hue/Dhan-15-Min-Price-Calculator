@@ -1300,6 +1300,72 @@ export interface FiiDiiChatMessage {
   result?: FiiDiiChatResponse;
 }
 
+export type FiiDiiSuperAiStance =
+  | 'STRONG BULLISH'
+  | 'BULLISH'
+  | 'MILDLY BULLISH'
+  | 'BALANCED'
+  | 'MILDLY BEARISH'
+  | 'BEARISH'
+  | 'STRONG BEARISH';
+
+export interface FiiDiiSuperAiContextSnapshot {
+  fiiCash: number;
+  diiCash: number;
+  combinedCash: number;
+  fiiIndexFutures: number;
+  fiiStockFutures: number | null;
+  fiiIndexOptions: number | null;
+  fiiLongShortRatio: number | null;
+  fiiLongRatioPct: number | null;
+  deltaLongShortRatio: number | null;
+  fiiNetCallOi: number | null;
+  fiiNetPutOi: number | null;
+  fiiVsClientFuturesSpread: number | null;
+  niftyClose: number | null;
+  niftyChangePct: number | null;
+  niftyAboveEma20: boolean | null;
+  indiaVix: number | null;
+  indiaVixChangePct: number | null;
+  sp500ChangePct: number | null;
+  isExpiryDay: boolean;
+  rawVerdict: FiiDiiVerdict;
+  filteredIntent: string;
+  filteredBias: string;
+  hedgeDivergenceScore: number;
+  rolling3dFiiCash: number | null;
+  rolling5dFiiCash: number | null;
+}
+
+export interface FiiDiiSuperAiAnalysis {
+  date: string;
+  displayDate: string;
+  analyzedAt: string;
+  bullishPct: number;
+  bearishPct: number;
+  overallStance: FiiDiiSuperAiStance;
+  confidenceLevel: 'HIGH' | 'MEDIUM' | 'LOW';
+  first60MinMove: 'BULLISH' | 'BEARISH' | 'VOLATILE_NEUTRAL';
+  first60MinBullishPct: number;
+  first60MinBearishPct: number;
+  first60MinHeadline: string;
+  first60MinPlaybook: string;
+  executiveSummary: string;
+  bullishDrivers: string[];
+  bearishDrivers: string[];
+  riskWarnings: string[];
+  keyLevelsAndPlan: string;
+  contextSnapshot: FiiDiiSuperAiContextSnapshot;
+  analystLabel: string;
+}
+
+export interface FiiDiiSuperAiAnalysisResponse {
+  success: boolean;
+  analysis?: FiiDiiSuperAiAnalysis;
+  gateStatus?: FiiDiiIstGateStatus;
+  error?: string;
+}
+
 export type DashboardTab =
   | 'gann'
   | 'gann_dashboard'

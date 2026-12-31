@@ -14,6 +14,10 @@ import type {
   FiiDiiDailyPrediction,
   FiiDiiFormulaChecks,
   FiiDiiIstGateStatus,
+  FiiDiiSuperAiAnalysis,
+  FiiDiiSuperAiAnalysisResponse,
+  FiiDiiSuperAiContextSnapshot,
+  FiiDiiSuperAiStance,
   FiiDiiVerdict,
 } from './types.js';
 
@@ -3099,6 +3103,513 @@ export async function analyzeFiiDiiCollectiveTrend(params: {
     rows: [...selectedAsc].sort((a, b) => b.date.localeCompare(a.date)),
     gateStatus,
   };
+}
+
+function clampInt(val: unknown, min: number, max: number, fallback: number): number {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(num)));
+}
+
+function normalizePairPct(rawBullish: unknown, rawBearish: unknown): { bullishPct: number; bearishPct: number } {
+  const b = Number(rawBullish);
+  const s = Number(rawBearish);
+  const hasB = Number.isFinite(b) && b >= 0;
+  const hasS = Number.isFinite(s) && s >= 0;
+
+  if (hasB && hasS) {
+    const sum = b + s;
+    if (sum > 0) {
+      const bull = clampInt((b / sum) * 100, 0, 100, 50);
+      return { bullishPct: bull, bearishPct: 100 - bull };
+    }
+  }
+  if (hasB) {
+    const bull = clampInt(b, 0, 100, 50);
+    return { bullishPct: bull, bearishPct: 100 - bull };
+  }
+  if (hasS) {
+    const bear = clampInt(s, 0, 100, 50);
+    return { bullishPct: 100 - bear, bearishPct: bear };
+  }
+  return { bullishPct: 50, bearishPct: 50 };
+}
+
+function normalizeStance(raw: unknown, bullishPct: number): FiiDiiSuperAiStance {
+  const upper = String(raw || '').toUpperCase().trim();
+  const allowed: FiiDiiSuperAiStance[] = [
+    'STRONG BULLISH',
+    'BULLISH',
+    'MILDLY BULLISH',
+    'BALANCED',
+    'MILDLY BEARISH',
+    'BEARISH',
+    'STRONG BEARISH',
+  ];
+  if (allowed.includes(upper as FiiDiiSuperAiStance)) {
+    return upper as FiiDiiSuperAiStance;
+  }
+  if (bullishPct >= 75) return 'STRONG BULLISH';
+  if (bullishPct >= 62) return 'BULLISH';
+  if (bullishPct >= 54) return 'MILDLY BULLISH';
+  if (bullishPct > 46) return 'BALANCED';
+  if (bullishPct > 38) return 'MILDLY BEARISH';
+  if (bullishPct > 25) return 'BEARISH';
+  return 'STRONG BEARISH';
+}
+
+function normalizeFirst60Move(raw: unknown, bull60: number): 'BULLISH' | 'BEARISH' | 'VOLATILE_NEUTRAL' {
+  const upper = String(raw || '').toUpperCase().trim();
+  if (upper === 'BULLISH' || upper === 'BEARISH' || upper === 'VOLATILE_NEUTRAL') {
+    return upper;
+  }
+  if (upper.includes('VOLATILE') || upper.includes('NEUTRAL') || upper.includes('CHOP')) {
+    return 'VOLATILE_NEUTRAL';
+  }
+  if (upper.includes('BULL') || bull60 >= 56) return 'BULLISH';
+  if (upper.includes('BEAR') || bull60 <= 44) return 'BEARISH';
+  return 'VOLATILE_NEUTRAL';
+}
+
+function normalizeStringList(raw: unknown, maxItems = 5): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) => String(item ?? '').trim())
+    .filter((s) => s.length > 0)
+    .slice(0, maxItems);
+}
+
+function fmtOpt(val: number | null | undefined, suffix = ''): string {
+  if (val === null || val === undefined || !Number.isFinite(val)) return 'N/A';
+  const sign = val > 0 ? '+' : '';
+  return `${sign}${val.toLocaleString('en-IN', { maximumFractionDigits: 2 })}${suffix}`;
+}
+
+export async function analyzeFiiDiiDayWithSuperAi(params: {
+  daily?: FiiDiiDailyPrediction;
+  date?: string;
+  recentRows?: FiiDiiBacktestRow[];
+  clientId?: string;
+  accessToken?: string;
+}): Promise<FiiDiiSuperAiAnalysisResponse & { status: number }> {
+  const gateStatus = getIstGateStatus();
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    return {
+      status: 500,
+      success: false,
+      gateStatus,
+      error: 'GEMINI_API_KEY is not configured on the server.',
+    };
+  }
+
+  let targetDaily: FiiDiiDailyPrediction | undefined = params.daily;
+  let trailingRows: FiiDiiBacktestRow[] = Array.isArray(params.recentRows) ? params.recentRows : [];
+
+  try {
+    if (!targetDaily && params.date) {
+      const byDate = await fetchFiiDiiPredictionByDate({
+        date: params.date,
+        clientId: params.clientId,
+        accessToken: params.accessToken,
+      });
+      if (byDate.success && byDate.latest) {
+        targetDaily = byDate.latest;
+      } else {
+        return {
+          status: byDate.status || 404,
+          success: false,
+          gateStatus: byDate.gateStatus || gateStatus,
+          error: byDate.error || `Could not load FII/DII data for ${params.date}.`,
+        };
+      }
+    }
+
+    if (!targetDaily) {
+      const latestRes = await fetchLatestFiiDiiPredictionWithDhan({
+        clientId: params.clientId,
+        accessToken: params.accessToken,
+      });
+      if (latestRes.success && latestRes.latest) {
+        targetDaily = latestRes.latest;
+      } else {
+        // If today's live fetch is gated before 8 PM IST, fall back to loading the latest completed session.
+        if (trailingRows.length === 0) {
+          const bt = await runFiiDiiHistoricalBacktest({
+            days: 14,
+            clientId: params.clientId,
+            accessToken: params.accessToken,
+          });
+          if (bt.success && bt.rows?.length) {
+            trailingRows = bt.rows;
+          }
+        }
+        const mostRecentRow = [...trailingRows].sort((a, b) => b.date.localeCompare(a.date))[0];
+        if (mostRecentRow) {
+          const byDate = await fetchFiiDiiPredictionByDate({
+            date: mostRecentRow.date,
+            clientId: params.clientId,
+            accessToken: params.accessToken,
+          });
+          if (byDate.success && byDate.latest) {
+            targetDaily = byDate.latest;
+          }
+        }
+      }
+    }
+  } catch (err: any) {
+    return {
+      status: 500,
+      success: false,
+      gateStatus,
+      error: err?.message || 'Failed to resolve FII/DII session data for Super AI analysis.',
+    };
+  }
+
+  if (!targetDaily) {
+    return {
+      status: 404,
+      success: false,
+      gateStatus,
+      error: 'No FII/DII session data available to analyze. Fetch a session or select a date first.',
+    };
+  }
+
+  // Enrich with trailing sessions for delta Long/Short & rolling momentum (non-blocking)
+  if (trailingRows.length < 6) {
+    try {
+      const bt = await runFiiDiiHistoricalBacktest({
+        days: 15,
+        clientId: params.clientId,
+        accessToken: params.accessToken,
+      });
+      if (bt.success && Array.isArray(bt.rows) && bt.rows.length > 0) {
+        trailingRows = bt.rows;
+      }
+    } catch {
+      // Proceed with whatever context we already have
+    }
+  }
+
+  const priorRowsDesc = [...trailingRows]
+    .filter((r) => r.date < targetDaily!.date)
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const prevRow = priorRowsDesc[0] || null;
+  const recentFiveDesc = priorRowsDesc.slice(0, 5);
+
+  const deltaLongShortRatio =
+    targetDaily.fiiLongShortRatio !== null &&
+    targetDaily.fiiLongShortRatio !== undefined &&
+    prevRow?.fiiLongShortRatio !== null &&
+    prevRow?.fiiLongShortRatio !== undefined
+      ? round2(targetDaily.fiiLongShortRatio - prevRow.fiiLongShortRatio)
+      : null;
+
+  const hedgingEval = evaluateHedgingAndOiFilter({
+    date: targetDaily.date,
+    fiiCash: targetDaily.fiiCash,
+    diiCash: targetDaily.diiCash,
+    fiiIndexFutures: targetDaily.fiiIndexFutures,
+    fiiIndexOptions: targetDaily.fiiIndexOptions ?? null,
+    fiiLongShortRatio: targetDaily.fiiLongShortRatio ?? null,
+    deltaLongShortRatio,
+    fiiIndexFutureLong: targetDaily.fiiIndexFutureLong ?? null,
+    fiiIndexFutureShort: targetDaily.fiiIndexFutureShort ?? null,
+    fiiIndexPutLong: targetDaily.fiiNetPutOi ?? null,
+    fiiIndexCallShort: null,
+    proIndexCallShort: null,
+    proIndexPutShort: null,
+    prevFiiIndexFutureShort: prevRow?.fiiIndexFutureShort ?? null,
+    prevFiiIndexPutLong: prevRow?.fiiNetPutOi ?? null,
+  });
+
+  const rolling3dFiiCash =
+    targetDaily.rolling3dFiiCash !== undefined && targetDaily.rolling3dFiiCash !== null
+      ? targetDaily.rolling3dFiiCash
+      : recentFiveDesc.length >= 2
+        ? round2(targetDaily.fiiCash + recentFiveDesc[0].fiiCash + recentFiveDesc[1].fiiCash)
+        : null;
+
+  const rolling5dFiiCash =
+    targetDaily.rolling5dFiiCash !== undefined && targetDaily.rolling5dFiiCash !== null
+      ? targetDaily.rolling5dFiiCash
+      : recentFiveDesc.length >= 4
+        ? round2(
+            targetDaily.fiiCash +
+              recentFiveDesc.slice(0, 4).reduce((acc, r) => acc + r.fiiCash, 0),
+          )
+        : null;
+
+  const contextSnapshot: FiiDiiSuperAiContextSnapshot = {
+    fiiCash: targetDaily.fiiCash,
+    diiCash: targetDaily.diiCash,
+    combinedCash: targetDaily.combinedCash,
+    fiiIndexFutures: targetDaily.fiiIndexFutures,
+    fiiStockFutures: targetDaily.fiiStockFutures ?? null,
+    fiiIndexOptions: targetDaily.fiiIndexOptions ?? null,
+    fiiLongShortRatio: targetDaily.fiiLongShortRatio ?? null,
+    fiiLongRatioPct: targetDaily.fiiLongRatioPct ?? null,
+    deltaLongShortRatio,
+    fiiNetCallOi: targetDaily.fiiNetCallOi ?? null,
+    fiiNetPutOi: targetDaily.fiiNetPutOi ?? null,
+    fiiVsClientFuturesSpread: targetDaily.fiiVsClientFuturesSpread ?? null,
+    niftyClose: targetDaily.niftyClose ?? null,
+    niftyChangePct: targetDaily.niftyChangePct ?? null,
+    niftyAboveEma20: targetDaily.niftyAboveEma20 ?? null,
+    indiaVix: targetDaily.indiaVix ?? null,
+    indiaVixChangePct: targetDaily.indiaVixChangePct ?? null,
+    sp500ChangePct: targetDaily.sp500ChangePct ?? null,
+    isExpiryDay: hedgingEval.isExpiryDay,
+    rawVerdict: targetDaily.verdict,
+    filteredIntent: hedgingEval.filteredIntent,
+    filteredBias: hedgingEval.filteredBias,
+    hedgeDivergenceScore: hedgingEval.hedgeDivergenceScore,
+    rolling3dFiiCash,
+    rolling5dFiiCash,
+  };
+
+  const priorSessionsText =
+    recentFiveDesc.length > 0
+      ? recentFiveDesc
+          .map(
+            (r) =>
+              `- ${r.displayDate} (${r.date}): FII Cash ${fmtOpt(r.fiiCash, ' Cr')}, DII Cash ${fmtOpt(
+                r.diiCash,
+                ' Cr',
+              )}, Combined ${fmtOpt(r.combinedCash, ' Cr')}, FII Idx Fut ${fmtOpt(
+                r.fiiIndexFutures,
+                ' Cr',
+              )}, FII L/S ${r.fiiLongShortRatio ?? 'N/A'}, NIFTY ${r.niftyClose ?? 'N/A'}, Verdict ${r.verdict}`,
+          )
+          .join('\n')
+      : '- No prior sessions supplied';
+
+  const systemInstruction = `You are Super AI, a veteran Head of Institutional Equity Derivatives & Flow Strategy with 20+ years reading NSE India FII/DII cash, index futures, stock futures, participant OI, India VIX, and global overnight cues.
+
+Analyze the exact post-market institutional session provided and forecast the next trading session, specifically separating:
+1. Full-session probabilistic bias (bullishPct and bearishPct MUST be integers summing to exactly 100).
+2. First 60 minutes (09:15 AM - 10:15 AM IST) opening drive move: BULLISH, BEARISH, or VOLATILE_NEUTRAL, with first60MinBullishPct and first60MinBearishPct summing to exactly 100.
+
+Analytical rules:
+- Distinguish genuine directional conviction from expiry-day rollover noise, hedged cash buying (FII buys cash while dumping index futures), and short-covering bounces vs fresh long buildup.
+- Pay special attention to FII vs Client (retail) divergence, FII Long/Short ratio and day-over-day delta, 3-day and 5-day rolling FII cash momentum, NIFTY position vs 20-EMA, India VIX level/spike, and S&P 500 overnight cue.
+- For the first 60 minutes (09:15-10:15 IST), focus on overnight positioning traps, gap-up/gap-down fade risks, opening range breakout/breakdown behavior, and VIX-driven whip risk.
+- Cite concrete numbers from the session data in every bullet and explanation. Never invent unprovided prices or strike numbers. Keep tone crisp, institutional, decisive, and practical for an active trader.`;
+
+  const inputPrompt = `Analyze the following Indian equity institutional flow session for ${targetDaily.displayDate} (${targetDaily.date}) and forecast the NEXT trading session (overall day + first 60 minutes 09:15-10:15 AM IST):
+
+=== CURRENT SESSION INSTITUTIONAL DATA ===
+- Date: ${targetDaily.displayDate} (${targetDaily.date}) | Expiry Day (Thu): ${hedgingEval.isExpiryDay ? 'YES' : 'NO'}
+- FII Cash Net: ${fmtOpt(targetDaily.fiiCash, ' Cr')} (Buy: ${fmtOpt(targetDaily.fiiCashBuy, ' Cr')}, Sell: ${fmtOpt(targetDaily.fiiCashSell, ' Cr')})
+- DII Cash Net: ${fmtOpt(targetDaily.diiCash, ' Cr')} (Buy: ${fmtOpt(targetDaily.diiCashBuy, ' Cr')}, Sell: ${fmtOpt(targetDaily.diiCashSell, ' Cr')})
+- Combined Cash Net: ${fmtOpt(targetDaily.combinedCash, ' Cr')}
+- FII Index Futures Net: ${fmtOpt(targetDaily.fiiIndexFutures, ' Cr')}
+- FII Stock Futures Net: ${fmtOpt(targetDaily.fiiStockFutures, ' Cr')}
+- FII Index Options Net: ${fmtOpt(targetDaily.fiiIndexOptions, ' Cr')}
+- FII Long/Short Ratio: ${targetDaily.fiiLongShortRatio ?? 'N/A'} (${targetDaily.fiiLongRatioPct ?? 'N/A'}% Long | Δ vs prev: ${fmtOpt(deltaLongShortRatio)})
+- FII Index Fut OI Contracts: Long ${fmtOpt(targetDaily.fiiIndexFutureLong)}, Short ${fmtOpt(targetDaily.fiiIndexFutureShort)}
+- FII Net Call OI: ${fmtOpt(targetDaily.fiiNetCallOi)} | FII Net Put OI: ${fmtOpt(targetDaily.fiiNetPutOi)} | Options Bias: ${fmtOpt(targetDaily.fiiNetOptionsBias)}
+- Client (Retail) Net Index Fut: ${fmtOpt(targetDaily.clientNetIndexFutures)} | FII vs Client Spread: ${fmtOpt(targetDaily.fiiVsClientFuturesSpread)}
+- 3-Day Rolling FII Cash: ${fmtOpt(rolling3dFiiCash, ' Cr')} | 5-Day Rolling FII Cash: ${fmtOpt(rolling5dFiiCash, ' Cr')}
+
+=== MARKET, VOLATILITY & GLOBAL CUES ===
+- NIFTY Close: ${targetDaily.niftyClose ?? 'N/A'} (Change: ${fmtOpt(targetDaily.niftyChange, ' pts')} / ${fmtOpt(targetDaily.niftyChangePct, '%')})
+- NIFTY 20-EMA: ${targetDaily.niftyEma20 ?? 'N/A'} | Above 20-EMA: ${targetDaily.niftyAboveEma20 === true ? 'YES' : targetDaily.niftyAboveEma20 === false ? 'NO' : 'N/A'}
+- India VIX: ${targetDaily.indiaVix ?? 'N/A'} (Change: ${fmtOpt(targetDaily.indiaVixChangePct, '%')})
+- S&P 500 Close: ${targetDaily.sp500Close ?? 'N/A'} (Change: ${fmtOpt(targetDaily.sp500ChangePct, '%')})
+
+=== EXISTING FORMULA & HEDGING FILTER READOUT ===
+- Raw 4-Condition Formula Verdict: ${targetDaily.verdict} (${targetDaily.verdictReason})
+- Composite Score: ${targetDaily.compositeTrend ?? 'N/A'} (${targetDaily.compositeScore ?? 'N/A'}/${targetDaily.compositeMaxScore ?? 'N/A'})
+- Hedging Filter Intent: ${hedgingEval.filteredIntent} | Bias: ${hedgingEval.filteredBias} | Divergence Score: ${hedgingEval.hedgeDivergenceScore}/100
+- Hedging Clue: ${hedgingEval.hedgeClueSummary}
+
+=== TRAILING PRIOR SESSIONS (MOST RECENT FIRST) ===
+${priorSessionsText}
+
+Return the structured JSON forecast matching the required schema. Ensure bullishPct + bearishPct = 100 and first60MinBullishPct + first60MinBearishPct = 100.`;
+
+  const responseSchema = {
+    type: 'object',
+    properties: {
+      bullishPct: {
+        type: 'integer',
+        description: 'Integer probability (0-100) that the next session leans bullish overall. bullishPct + bearishPct must equal 100.',
+      },
+      bearishPct: {
+        type: 'integer',
+        description: 'Integer probability (0-100) that the next session leans bearish overall. bullishPct + bearishPct must equal 100.',
+      },
+      overallStance: {
+        type: 'string',
+        enum: [
+          'STRONG BULLISH',
+          'BULLISH',
+          'MILDLY BULLISH',
+          'BALANCED',
+          'MILDLY BEARISH',
+          'BEARISH',
+          'STRONG BEARISH',
+        ],
+      },
+      confidenceLevel: {
+        type: 'string',
+        enum: ['HIGH', 'MEDIUM', 'LOW'],
+      },
+      first60MinMove: {
+        type: 'string',
+        enum: ['BULLISH', 'BEARISH', 'VOLATILE_NEUTRAL'],
+        description: 'Predicted initial move direction during the first 60 minutes (09:15 AM - 10:15 AM IST).',
+      },
+      first60MinBullishPct: {
+        type: 'integer',
+        description: 'Integer bullish probability (0-100) for the first 60 minutes (09:15-10:15 AM IST). Must sum with first60MinBearishPct to 100.',
+      },
+      first60MinBearishPct: {
+        type: 'integer',
+        description: 'Integer bearish probability (0-100) for the first 60 minutes (09:15-10:15 AM IST). Must sum with first60MinBullishPct to 100.',
+      },
+      first60MinHeadline: {
+        type: 'string',
+        description: 'Short crisp headline describing the expected opening-hour tape (max 14 words).',
+      },
+      first60MinPlaybook: {
+        type: 'string',
+        description: 'Detailed 2-4 sentence opening-hour (09:15-10:15 AM IST) institutional execution playbook covering gap risk, trap zones, and confirmation triggers.',
+      },
+      executiveSummary: {
+        type: 'string',
+        description: 'Concise 2-4 sentence institutional desk thesis summarizing why flows point to the stated bullish/bearish % split.',
+      },
+      bullishDrivers: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Up to 4 concise data-backed bullish factors.',
+      },
+      bearishDrivers: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Up to 4 concise data-backed bearish factors.',
+      },
+      riskWarnings: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Up to 4 concrete hedging traps, expiry distortions, VIX spikes, or conflicting signals.',
+      },
+      keyLevelsAndPlan: {
+        type: 'string',
+        description: 'Practical 2-4 sentence intraday risk & execution checklist (what confirms the thesis vs what invalidates it).',
+      },
+    },
+    required: [
+      'bullishPct',
+      'bearishPct',
+      'overallStance',
+      'confidenceLevel',
+      'first60MinMove',
+      'first60MinBullishPct',
+      'first60MinBearishPct',
+      'first60MinHeadline',
+      'first60MinPlaybook',
+      'executiveSummary',
+      'bullishDrivers',
+      'bearishDrivers',
+      'riskWarnings',
+      'keyLevelsAndPlan',
+    ],
+  };
+
+  try {
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+
+    const interaction = await (ai as any).interactions.create({
+      model: 'gemini-helium',
+      system_instruction: systemInstruction,
+      input: inputPrompt,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: responseSchema,
+      },
+      store: false,
+    });
+
+    const rawText = String(interaction?.output_text ?? '').trim();
+    if (!rawText) {
+      return {
+        status: 502,
+        success: false,
+        gateStatus,
+        error: 'Super AI returned an empty analysis response. Please try again.',
+      };
+    }
+
+    let parsed: Record<string, any>;
+    try {
+      const cleaned = rawText
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      parsed = JSON.parse(cleaned);
+    } catch {
+      return {
+        status: 502,
+        success: false,
+        gateStatus,
+        error: 'Super AI returned an unreadable structured response. Please re-run analysis.',
+      };
+    }
+
+    const overallPair = normalizePairPct(parsed.bullishPct, parsed.bearishPct);
+    const first60Pair = normalizePairPct(parsed.first60MinBullishPct, parsed.first60MinBearishPct);
+    const confidenceRaw = String(parsed.confidenceLevel || 'MEDIUM').toUpperCase();
+    const confidenceLevel: 'HIGH' | 'MEDIUM' | 'LOW' =
+      confidenceRaw === 'HIGH' || confidenceRaw === 'LOW' ? confidenceRaw : 'MEDIUM';
+
+    const analysis: FiiDiiSuperAiAnalysis = {
+      date: targetDaily.date,
+      displayDate: targetDaily.displayDate,
+      analyzedAt: new Date().toISOString(),
+      bullishPct: overallPair.bullishPct,
+      bearishPct: overallPair.bearishPct,
+      overallStance: normalizeStance(parsed.overallStance, overallPair.bullishPct),
+      confidenceLevel,
+      first60MinMove: normalizeFirst60Move(parsed.first60MinMove, first60Pair.bullishPct),
+      first60MinBullishPct: first60Pair.bullishPct,
+      first60MinBearishPct: first60Pair.bearishPct,
+      first60MinHeadline:
+        String(parsed.first60MinHeadline || '').trim() ||
+        `Opening 60 minutes lean ${first60Pair.bullishPct >= 50 ? 'bullish' : 'bearish'} (${first60Pair.bullishPct}% / ${first60Pair.bearishPct}%)`,
+      first60MinPlaybook: String(parsed.first60MinPlaybook || '').trim(),
+      executiveSummary: String(parsed.executiveSummary || '').trim(),
+      bullishDrivers: normalizeStringList(parsed.bullishDrivers, 5),
+      bearishDrivers: normalizeStringList(parsed.bearishDrivers, 5),
+      riskWarnings: normalizeStringList(parsed.riskWarnings, 5),
+      keyLevelsAndPlan: String(parsed.keyLevelsAndPlan || '').trim(),
+      contextSnapshot,
+      analystLabel: 'Super AI Desk Analyst',
+    };
+
+    return {
+      status: 200,
+      success: true,
+      analysis,
+      gateStatus,
+    };
+  } catch (err: any) {
+    const status = typeof err?.status === 'number' && err.status >= 400 && err.status < 600 ? err.status : 502;
+    const message = String(err?.message || 'Super AI analysis request failed.');
+    return {
+      status,
+      success: false,
+      gateStatus,
+      error: message,
+    };
+  }
 }
 
 

@@ -6,6 +6,7 @@ import { getDhanSecurityId, isIndexSymbol } from './data/dhanSecurityMap.js';
 import { parseNaturalLanguageBacktestQuery, runDhanBatchBacktest } from './serverBacktest.js';
 import {
   analyzeFiiDiiCollectiveTrend,
+  analyzeFiiDiiDayWithSuperAi,
   fetchFiiDiiPredictionByDate,
   fetchLatestFiiDiiPredictionWithDhan,
   getIstGateStatus,
@@ -3093,6 +3094,44 @@ Return ONLY a JSON array of objects with this schema:
         success: false,
         gateStatus: getIstGateStatus(),
         error: err?.message || 'Failed to analyze collective FII/DII trend.',
+      });
+    }
+  });
+
+  // API Route: Super AI Institutional Day Analysis (Bullish/Bearish % + First 60-Min Move)
+  apiRouter.post('/fii-dii/super-ai-analysis', async (req, res) => {
+    try {
+      let { daily, date, recentRows, clientId, accessToken } = req.body || {};
+      const globalSettings = loadGlobalSettings();
+      if (!clientId && globalSettings.dhanCredentials?.clientId) {
+        clientId = globalSettings.dhanCredentials.clientId;
+      }
+      if (!accessToken && globalSettings.dhanCredentials?.accessToken) {
+        accessToken = globalSettings.dhanCredentials.accessToken;
+      }
+      if (!clientId && process.env.DHAN_CLIENT_ID) {
+        clientId = process.env.DHAN_CLIENT_ID;
+      }
+      if (!accessToken && process.env.DHAN_ACCESS_TOKEN) {
+        accessToken = process.env.DHAN_ACCESS_TOKEN;
+      }
+
+      const result = await analyzeFiiDiiDayWithSuperAi({
+        daily: daily && typeof daily === 'object' ? daily : undefined,
+        date: date ? String(date) : undefined,
+        recentRows: Array.isArray(recentRows) ? recentRows : undefined,
+        clientId: clientId ? String(clientId) : undefined,
+        accessToken: accessToken ? String(accessToken) : undefined,
+      });
+
+      const { status, ...payload } = result;
+      return res.status(status).json(payload);
+    } catch (err: any) {
+      const status = typeof err?.status === 'number' ? err.status : 500;
+      return res.status(status).json({
+        success: false,
+        gateStatus: getIstGateStatus(),
+        error: err?.message || 'Failed to generate Super AI FII/DII analysis.',
       });
     }
   });

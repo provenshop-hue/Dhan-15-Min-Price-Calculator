@@ -40,16 +40,17 @@ export function ElevenFifteenBuySellScanner({ stocks, credentials, onSelectStock
     }
 
     setIsFetching1h(true);
-    setFetchProgress('Fetching 1-hour candles (timeframe: 60) for all stocks...');
+    setFetchProgress('Scanning 1H candles for gap-down stocks (11:15 analysis)...');
 
     const results: ElevenFifteenItem[] = [];
-    const targetStocks = stocks.slice(0, 30); // scan up to 30 stocks
+    const targetStocks = stocks.slice(0, 35); // scan up to 35 stocks
 
     for (let i = 0; i < targetStocks.length; i++) {
       const stock = targetStocks[i];
-      setFetchProgress(`Analyzing 1H candles for ${stock.symbol} (${i + 1}/${targetStocks.length})...`);
+      setFetchProgress(`Scanning ${stock.symbol} (${i + 1}/${targetStocks.length})...`);
 
       try {
+        // Fetch 15m candles to robustly aggregate into 1H candles (09:15-10:15 and 10:15-11:15)
         const res = await fetch('/api/dhan/heikin-ashi-candles', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -58,63 +59,83 @@ export function ElevenFifteenBuySellScanner({ stocks, credentials, onSelectStock
             accessToken: credentials.accessToken,
             symbol: stock.symbol,
             date: credentials.date,
-            timeframe: '60'
+            timeframe: '15'
           })
         });
 
         const data = await res.json().catch(() => null);
-        if (res.ok && data && Array.isArray(data.open) && data.open.length >= 2) {
-          const opens = data.open;
-          const highs = data.high;
-          const lows = data.low;
-          const closes = data.close;
-          const times = data.start_Time || [];
+        let opens: number[] = [];
+        let highs: number[] = [];
+        let lows: number[] = [];
+        let closes: number[] = [];
 
-          // First 1H candle (09:15 - 10:15)
-          const firstOpen = Number(opens[0]);
-          const firstHigh = Number(highs[0]);
-          const firstLow = Number(lows[0]);
-          const firstClose = Number(closes[0]);
+        if (res.ok && data && Array.isArray(data.open) && data.open.length >= 4) {
+          opens = data.open.map(Number);
+          highs = data.high.map(Number);
+          lows = data.low.map(Number);
+          closes = data.close.map(Number);
+        } else if (stock.rsiTimeline && stock.rsiTimeline.length >= 4) {
+          opens = stock.rsiTimeline.map((p: any) => p.open || p.close);
+          highs = stock.rsiTimeline.map((p: any) => p.high || p.close);
+          lows = stock.rsiTimeline.map((p: any) => p.low || p.close);
+          closes = stock.rsiTimeline.map((p: any) => p.close);
+        }
 
-          // Second 1H candle (10:15 - 11:15)
-          const secondOpen = Number(opens[1]);
-          const secondHigh = Number(highs[1]);
-          const secondLow = Number(lows[1]);
-          const secondClose = Number(closes[1]);
+        if (opens.length >= 4) {
+          const prevClose = stock.previousClose || stock.openPrice || opens[0];
 
-          const prevClose = stock.previousClose || stock.openPrice || firstOpen;
+          // Aggregate 15m candles into 1H candles
+          // First 1H candle (09:15 - 10:15) -> first 4 bars (indices 0, 1, 2, 3)
+          const firstOpen = opens[0];
+          const firstHigh = Math.max(...highs.slice(0, 4));
+          const firstLow = Math.min(...lows.slice(0, 4));
+          const firstClose = closes[Math.min(3, closes.length - 1)];
 
-          // Condition 1: Must have gap down (First candle open < previous close)
-          const isGapDown = firstOpen < prevClose;
+          // Second 1H candle (10:15 - 11:15) -> next 4 bars (indices 4, 5, 6, 7)
+          const secondBarsCount = Math.min(8, opens.length);
+          const secondSliceOpens = opens.slice(4, secondBarsCount);
+          const secondSliceHighs = highs.slice(4, secondBarsCount);
+          const secondSliceLows = lows.slice(4, secondBarsCount);
+          const secondSliceCloses = closes.slice(4, secondBarsCount);
 
-          // Condition 2: First 1-hr candle must be red (Close < Open)
-          const isFirstRed = firstClose < firstOpen;
+          if (secondSliceOpens.length > 0) {
+            const secondOpen = secondSliceOpens[0];
+            const secondHigh = Math.max(...secondSliceHighs);
+            const secondLow = Math.min(...secondSliceLows);
+            const secondClose = secondSliceCloses[secondSliceCloses.length - 1];
 
-          if (isGapDown && isFirstRed) {
-            // Condition 3: Second 1-hr candle vs lower wick of first candle (firstLow)
-            // If second close < firstLow -> Bearish
-            // If second close >= firstLow -> Bullish (Reversal/Hold)
-            const isBearishBreak = secondClose < firstLow;
-            const bias = isBearishBreak ? 'BEARISH' : 'BULLISH';
-            const reason = isBearishBreak
-              ? `Gap down & red 1H candle; 2nd candle closed below 1st candle lower wick (${firstLow.toFixed(2)})`
-              : `Gap down & red 1H candle; 2nd candle held above 1st candle lower wick (${firstLow.toFixed(2)}) — Buy Reversal`;
+            // Condition 1: Must be gap down today (First 1H open or stock open < previous close)
+            const isGapDown = firstOpen < prevClose || (stock.openPrice && stock.previousClose && stock.openPrice < stock.previousClose);
 
-            results.push({
-              stock,
-              bias,
-              first1hOpen: firstOpen,
-              first1hHigh: firstHigh,
-              first1hLow: firstLow,
-              first1hClose: firstClose,
-              second1hOpen: secondOpen,
-              second1hHigh: secondHigh,
-              second1hLow: secondLow,
-              second1hClose: secondClose,
-              gapDownPct: Math.round(((firstOpen - prevClose) / prevClose) * 100 * 100) / 100,
-              timingStr: '11:15 AM',
-              reason
-            });
+            // Condition 2: First 1-hr candle must be red (Close < Open)
+            const isFirstRed = firstClose < firstOpen;
+
+            if (isGapDown && isFirstRed) {
+              // Condition 3: Second 1-hr candle vs lower wick of first candle (firstLow)
+              // If second close < firstLow -> Bearish
+              // If second close >= firstLow -> Bullish (Reversal/Hold)
+              const isBearishBreak = secondClose < firstLow;
+              const bias = isBearishBreak ? 'BEARISH' : 'BULLISH';
+              const reason = isBearishBreak
+                ? `Gap down today & red 1H 1st candle; 2nd 1H candle closed below 1st candle lower wick (${firstLow.toFixed(2)})`
+                : `Gap down today & red 1H 1st candle; 2nd 1H candle held above 1st candle lower wick (${firstLow.toFixed(2)}) — Buy Reversal`;
+
+              results.push({
+                stock,
+                bias,
+                first1hOpen: Math.round(firstOpen * 100) / 100,
+                first1hHigh: Math.round(firstHigh * 100) / 100,
+                first1hLow: Math.round(firstLow * 100) / 100,
+                first1hClose: Math.round(firstClose * 100) / 100,
+                second1hOpen: Math.round(secondOpen * 100) / 100,
+                second1hHigh: Math.round(secondHigh * 100) / 100,
+                second1hLow: Math.round(secondLow * 100) / 100,
+                second1hClose: Math.round(secondClose * 100) / 100,
+                gapDownPct: Math.round(((firstOpen - prevClose) / prevClose) * 100 * 100) / 100,
+                timingStr: '11:15 AM',
+                reason
+              });
+            }
           }
         }
       } catch (e) {
@@ -158,7 +179,7 @@ export function ElevenFifteenBuySellScanner({ stocks, credentials, onSelectStock
             <h1 className="text-2xl font-black tracking-tight">11.15 Buy or Sell (1-Hour Timeframe Engine)</h1>
           </div>
           <p className="text-slate-300 text-sm max-w-2xl">
-            Analyzes two 1-hour candles with a gap-down setup. Identifies gap-down red first candles and checks if the second 1H candle closes below or above the lower wick for high-conviction <strong className="text-emerald-400">Buy</strong> vs <strong className="text-rose-400">Sell</strong> signals.
+            Scans stocks that are <strong className="text-yellow-300">gap down today</strong>. Evaluates the first 1-hour red candle and checks if the second 1H candle closes below or above the lower wick for <strong className="text-emerald-400">Buy</strong> vs <strong className="text-rose-400">Sell</strong> signals.
           </p>
         </div>
 
@@ -169,7 +190,7 @@ export function ElevenFifteenBuySellScanner({ stocks, credentials, onSelectStock
             className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-5 py-3 rounded-xl text-sm transition-all flex items-center space-x-2 cursor-pointer disabled:opacity-50 shadow-lg shadow-indigo-600/30"
           >
             <RefreshCw className={`w-4 h-4 ${isFetching1h ? 'animate-spin' : ''}`} />
-            <span>{isFetching1h ? 'Fetching 1H Candles...' : '⚡ Fetch 1H Candles (11:15)'}</span>
+            <span>{isFetching1h ? 'Scanning Gap Downs...' : '⚡ Scan Gap Down 1H (11:15)'}</span>
           </button>
         </div>
       </div>
@@ -242,7 +263,7 @@ export function ElevenFifteenBuySellScanner({ stocks, credentials, onSelectStock
                     <span className={`px-2 py-0.5 rounded font-black text-[10px] ${isBull ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' : 'bg-rose-950 text-rose-300 border border-rose-800'}`}>
                       {isBull ? '11:15 BUY (HOLD)' : '11:15 SELL (BREAK)'}
                     </span>
-                    <span className="text-xs text-slate-400 font-mono">Gap: {item.gapDownPct}%</span>
+                    <span className="text-xs text-rose-400 font-mono">Gap Down: {item.gapDownPct}%</span>
                   </div>
                 </div>
 
@@ -309,8 +330,8 @@ export function ElevenFifteenBuySellScanner({ stocks, credentials, onSelectStock
       {filteredItems.length === 0 && !isFetching1h && (
         <div className="bg-slate-900 rounded-2xl border border-slate-800 p-12 text-center text-slate-400">
           <Clock className="w-12 h-12 mx-auto text-slate-600 mb-3 animate-pulse" />
-          <p className="text-lg font-bold text-white">No stocks found matching the 11:15 Buy/Sell 1H criteria.</p>
-          <p className="text-xs text-slate-500 mt-1">Click "⚡ Fetch 1H Candles (11:15)" above to scan stocks on the 1-hour timeframe.</p>
+          <p className="text-lg font-bold text-white">No gap-down stocks found matching the 11:15 1H criteria.</p>
+          <p className="text-xs text-slate-500 mt-1">Click "⚡ Scan Gap Down 1H (11:15)" above to scan stocks.</p>
         </div>
       )}
     </div>
