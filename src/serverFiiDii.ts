@@ -13,7 +13,14 @@ import type {
   FiiDiiCompositeTrend,
   FiiDiiDailyPrediction,
   FiiDiiFormulaChecks,
+  FiiDiiAnalysisEvaluationRow,
+  FiiDiiAnalysisScorecard,
+  FiiDiiEvaluateAnalysesResponse,
   FiiDiiIstGateStatus,
+  FiiDiiMacroCuePoint,
+  FiiDiiMacroCues,
+  FiiDiiRegimeAnalog,
+  FiiDiiRegimeBaseRate,
   FiiDiiSuperAiAnalysis,
   FiiDiiSuperAiAnalysisResponse,
   FiiDiiSuperAiContextSnapshot,
@@ -459,9 +466,11 @@ export function evaluateHedgingAndOiFilter(params: {
 
   const dt = new Date(`${date}T00:00:00Z`);
   const dayOfWeek = dt.getUTCDay();
-  const isExpiryDay = dayOfWeek === 4; // Thursday
-
+  // NSE shifted NIFTY weekly expiry from Thursday to Tuesday effective September 2025
+  const isScheduledExpiry = date >= '2025-09-01' ? dayOfWeek === 2 : dayOfWeek === 4;
   const optVal = Math.abs(fiiIndexOptions ?? 0);
+  const hasRolloverSpike = optVal > 12000 && Math.abs(fiiIndexFutures) < 600;
+  const isExpiryDay = isScheduledExpiry || hasRolloverSpike;
   const deltaLs = deltaLongShortRatio ?? 0;
   const shortCovering = prevFiiIndexFutureShort !== null && fiiIndexFutureShort !== null ? fiiIndexFutureShort < prevFiiIndexFutureShort : false;
 
@@ -472,7 +481,7 @@ export function evaluateHedgingAndOiFilter(params: {
       filteredIntent: 'Expiry Rollover / Noise',
       filteredBias: 'NEUTRAL',
       hedgeDivergenceScore: 85,
-      hedgeClueSummary: 'Expiry day options turnover spike / rollover noise. Neutral (Rely on Global Cues).',
+      hedgeClueSummary: `${isScheduledExpiry ? 'Scheduled expiry day' : 'Holiday-shifted rollover spike'} options turnover noise. Neutral (rely on global & price cues).`,
     };
   }
 
@@ -483,7 +492,7 @@ export function evaluateHedgingAndOiFilter(params: {
       filteredIntent: 'Hedged Cash Buying (False Bullish Trap)',
       filteredBias: 'NEUTRAL',
       hedgeDivergenceScore: 75,
-      hedgeClueSummary: `FII Cash +₹${fiiCash} Cr bought, but index hedged via short futures/puts ($\Delta$LS ${deltaLs}). Downgraded to Neutral.`,
+      hedgeClueSummary: `FII Cash +₹${fiiCash} Cr bought, but index hedged via short futures/puts (ΔLS ${deltaLs}). Downgraded to Neutral.`,
     };
   }
 
@@ -591,6 +600,10 @@ interface FiiParticipantOiMetrics {
   fiiNetOptionsBias: number | null;
   clientNetIndexFutures: number | null;
   fiiVsClientFuturesSpread: number | null;
+  fiiIndexPutLong: number | null;
+  fiiIndexCallShort: number | null;
+  proIndexCallShort: number | null;
+  proIndexPutShort: number | null;
 }
 
 const participantOiCache = new Map<string, FiiParticipantOiMetrics | null>();
@@ -631,12 +644,14 @@ function parseParticipantOiCsv(csvText: string): FiiParticipantOiMetrics | null 
 
   let fiiCols: string[] | null = null;
   let clientCols: string[] | null = null;
+  let proCols: string[] | null = null;
 
   for (let i = headerIdx + 1; i < lines.length; i++) {
     const cols = lines[i].split(',').map((c) => c.replace(/^"|"$/g, '').trim());
     const participant = (cols[0] || '').toUpperCase();
     if (participant === 'FII') fiiCols = cols;
     else if (participant === 'CLIENT') clientCols = cols;
+    else if (participant === 'PRO') proCols = cols;
   }
 
   if (!fiiCols) return null;
@@ -655,6 +670,9 @@ function parseParticipantOiCsv(csvText: string): FiiParticipantOiMetrics | null 
   const putLong = numCol(fiiCols, optPutLongIdx);
   const callShort = numCol(fiiCols, optCallShortIdx);
   const putShort = numCol(fiiCols, optPutShortIdx);
+
+  const proCallShort = proCols ? numCol(proCols, optCallShortIdx) : null;
+  const proPutShort = proCols ? numCol(proCols, optPutShortIdx) : null;
 
   const fiiNetCallOi = callLong !== null && callShort !== null ? Math.round(callLong - callShort) : null;
   const fiiNetPutOi = putLong !== null && putShort !== null ? Math.round(putLong - putShort) : null;
@@ -683,19 +701,37 @@ function parseParticipantOiCsv(csvText: string): FiiParticipantOiMetrics | null 
     fiiNetOptionsBias,
     clientNetIndexFutures,
     fiiVsClientFuturesSpread,
+    fiiIndexPutLong: putLong !== null ? Math.round(putLong) : null,
+    fiiIndexCallShort: callShort !== null ? Math.round(callShort) : null,
+    proIndexCallShort: proCallShort !== null ? Math.round(proCallShort) : null,
+    proIndexPutShort: proPutShort !== null ? Math.round(proPutShort) : null,
   };
 }
 
 interface MarketConfluencePoint {
   close: number;
   changePct: number | null;
+  open?: number | null;
+  high?: number | null;
+  low?: number | null;
 }
 
 interface MarketConfluenceSeries {
   nseiMap: Map<string, number>;
+  nseiOhlcMap: Map<string, MarketConfluencePoint>;
   vixMap: Map<string, MarketConfluencePoint>;
   spxMap: Map<string, MarketConfluencePoint>;
   spxDates: string[];
+  nqMap: Map<string, MarketConfluencePoint>;
+  nqDates: string[];
+  usdInrMap: Map<string, MarketConfluencePoint>;
+  usdInrDates: string[];
+  dxyMap: Map<string, MarketConfluencePoint>;
+  dxyDates: string[];
+  brentMap: Map<string, MarketConfluencePoint>;
+  brentDates: string[];
+  us10yMap: Map<string, MarketConfluencePoint>;
+  us10yDates: string[];
   fetchedAtMs: number;
 }
 
@@ -717,7 +753,11 @@ async function fetchYahooDailySeries(
     const json = (await res.json()) as any;
     const result = json?.chart?.result?.[0];
     const timestamps: number[] = Array.isArray(result?.timestamp) ? result.timestamp : [];
-    const closes: Array<number | null> = result?.indicators?.quote?.[0]?.close || [];
+    const quote = result?.indicators?.quote?.[0] || {};
+    const opens: Array<number | null> = quote.open || [];
+    const highs: Array<number | null> = quote.high || [];
+    const lows: Array<number | null> = quote.low || [];
+    const closes: Array<number | null> = quote.close || [];
     const formatter = new Intl.DateTimeFormat('en-CA', {
       timeZone,
       year: 'numeric',
@@ -725,21 +765,26 @@ async function fetchYahooDailySeries(
       day: '2-digit',
     });
 
-    const dailyMap = new Map<string, number>();
+    const dailyMap = new Map<string, { open: number | null; high: number | null; low: number | null; close: number }>();
     for (let i = 0; i < timestamps.length; i++) {
       const c = closes[i];
       if (typeof c !== 'number' || !Number.isFinite(c) || c <= 0) continue;
       const iso = formatter.format(new Date(timestamps[i] * 1000));
-      dailyMap.set(iso, round2(c));
+      dailyMap.set(iso, {
+        open: typeof opens[i] === 'number' && Number.isFinite(opens[i]) ? round2(opens[i]!) : null,
+        high: typeof highs[i] === 'number' && Number.isFinite(highs[i]) ? round2(highs[i]!) : null,
+        low: typeof lows[i] === 'number' && Number.isFinite(lows[i]) ? round2(lows[i]!) : null,
+        close: round2(c),
+      });
     }
 
     const sortedDates = Array.from(dailyMap.keys()).sort((a, b) => a.localeCompare(b));
     let prevClose: number | null = null;
     for (const d of sortedDates) {
-      const c = dailyMap.get(d)!;
-      const changePct = prevClose !== null && prevClose > 0 ? round2(((c - prevClose) / prevClose) * 100) : null;
-      out.set(d, { close: c, changePct });
-      prevClose = c;
+      const bar = dailyMap.get(d)!;
+      const changePct = prevClose !== null && prevClose > 0 ? round2(((bar.close - prevClose) / prevClose) * 100) : null;
+      out.set(d, { close: bar.close, open: bar.open, high: bar.high, low: bar.low, changePct });
+      prevClose = bar.close;
     }
   } catch {
     // Graceful fallback if Yahoo endpoint is unavailable
@@ -755,23 +800,40 @@ async function fetchMarketConfluenceSeries(): Promise<MarketConfluenceSeries> {
     return marketConfluenceCache;
   }
 
-  const [nseiSeries, vixMap, spxMap] = await Promise.all([
+  const [nseiOhlcMap, vixMap, spxMap, nqMap, usdInrMap, dxyMap, brentMap, us10yMap] = await Promise.all([
     fetchYahooDailySeries('^NSEI', 'Asia/Kolkata'),
     fetchYahooDailySeries('^INDIAVIX', 'Asia/Kolkata'),
     fetchYahooDailySeries('^GSPC', 'America/New_York'),
+    fetchYahooDailySeries('NQ=F', 'America/New_York'),
+    fetchYahooDailySeries('INR=X', 'Asia/Kolkata'),
+    fetchYahooDailySeries('DX-Y.NYB', 'America/New_York'),
+    fetchYahooDailySeries('BZ=F', 'America/New_York'),
+    fetchYahooDailySeries('^TNX', 'America/New_York'),
   ]);
 
   const nseiMap = new Map<string, number>();
-  for (const [d, pt] of nseiSeries.entries()) {
+  for (const [d, pt] of nseiOhlcMap.entries()) {
     nseiMap.set(d, pt.close);
   }
-  const spxDates = Array.from(spxMap.keys()).sort((a, b) => a.localeCompare(b));
+  const sortKeys = (m: Map<string, MarketConfluencePoint>) =>
+    Array.from(m.keys()).sort((a, b) => a.localeCompare(b));
 
   const series: MarketConfluenceSeries = {
     nseiMap,
+    nseiOhlcMap,
     vixMap,
     spxMap,
-    spxDates,
+    spxDates: sortKeys(spxMap),
+    nqMap,
+    nqDates: sortKeys(nqMap),
+    usdInrMap,
+    usdInrDates: sortKeys(usdInrMap),
+    dxyMap,
+    dxyDates: sortKeys(dxyMap),
+    brentMap,
+    brentDates: sortKeys(brentMap),
+    us10yMap,
+    us10yDates: sortKeys(us10yMap),
     fetchedAtMs: Date.now(),
   };
 
@@ -781,18 +843,56 @@ async function fetchMarketConfluenceSeries(): Promise<MarketConfluenceSeries> {
   return series;
 }
 
+function getLatestCueOnOrBefore(
+  map: Map<string, MarketConfluencePoint>,
+  sortedDates: string[],
+  targetIsoDate: string,
+  strictlyBefore: boolean
+): MarketConfluencePoint | null {
+  for (let i = sortedDates.length - 1; i >= 0; i--) {
+    const d = sortedDates[i];
+    if (strictlyBefore ? d < targetIsoDate : d <= targetIsoDate) {
+      return map.get(d) ?? null;
+    }
+  }
+  return null;
+}
+
 function getSpxCueForIndianDate(
   series: MarketConfluenceSeries,
   indianIsoDate: string
 ): MarketConfluencePoint | null {
-  let matchDate: string | null = null;
-  for (let i = series.spxDates.length - 1; i >= 0; i--) {
-    if (series.spxDates[i] < indianIsoDate) {
-      matchDate = series.spxDates[i];
-      break;
-    }
-  }
-  return matchDate ? series.spxMap.get(matchDate) ?? null : null;
+  return getLatestCueOnOrBefore(series.spxMap, series.spxDates, indianIsoDate, true);
+}
+
+function buildMacroCuesForDate(
+  series: MarketConfluenceSeries,
+  indianIsoDate: string
+): FiiDiiMacroCues {
+  const toCue = (pt: MarketConfluencePoint | null): FiiDiiMacroCuePoint | null =>
+    pt ? { close: pt.close, changePct: pt.changePct } : null;
+
+  const nseiPt = series.nseiOhlcMap.get(indianIsoDate) ?? null;
+  const niftyPrevHigh = nseiPt?.high ?? null;
+  const niftyPrevLow = nseiPt?.low ?? null;
+  const niftyPrevOpen = nseiPt?.open ?? null;
+  const niftyPrevRangePct =
+    niftyPrevHigh !== null && niftyPrevLow !== null && nseiPt?.close && nseiPt.close > 0
+      ? round2(((niftyPrevHigh - niftyPrevLow) / nseiPt.close) * 100)
+      : null;
+
+  return {
+    sp500: toCue(getLatestCueOnOrBefore(series.spxMap, series.spxDates, indianIsoDate, true)),
+    nasdaqFutures: toCue(getLatestCueOnOrBefore(series.nqMap, series.nqDates, indianIsoDate, false)),
+    usdInr: toCue(getLatestCueOnOrBefore(series.usdInrMap, series.usdInrDates, indianIsoDate, false)),
+    dxy: toCue(getLatestCueOnOrBefore(series.dxyMap, series.dxyDates, indianIsoDate, true)),
+    brentCrude: toCue(getLatestCueOnOrBefore(series.brentMap, series.brentDates, indianIsoDate, false)),
+    us10yYield: toCue(getLatestCueOnOrBefore(series.us10yMap, series.us10yDates, indianIsoDate, true)),
+    niftyPrevHigh,
+    niftyPrevLow,
+    niftyPrevOpen,
+    niftyPrevRangePct,
+  };
 }
 
 function computeNiftyEma20Map(
@@ -947,6 +1047,10 @@ async function enrichRowsWithParticipantOi(rows: MergedInstitutionalRow[]): Prom
           row.fiiNetOptionsBias = oi.fiiNetOptionsBias;
           row.clientNetIndexFutures = oi.clientNetIndexFutures;
           row.fiiVsClientFuturesSpread = oi.fiiVsClientFuturesSpread;
+          row.fiiIndexPutLong = oi.fiiIndexPutLong;
+          row.fiiIndexCallShort = oi.fiiIndexCallShort;
+          row.proIndexCallShort = oi.proIndexCallShort;
+          row.proIndexPutShort = oi.proIndexPutShort;
         } else {
           row.fiiLongShortRatio = null;
           row.fiiLongRatioPct = null;
@@ -1563,6 +1667,10 @@ export async function fetchLatestFiiDiiPredictionWithDhan(params: {
       fiiNetOptionsBias: latestParticipantOi?.fiiNetOptionsBias ?? null,
       clientNetIndexFutures: latestParticipantOi?.clientNetIndexFutures ?? null,
       fiiVsClientFuturesSpread: latestParticipantOi?.fiiVsClientFuturesSpread ?? null,
+      fiiIndexPutLong: latestParticipantOi?.fiiIndexPutLong ?? null,
+      fiiIndexCallShort: latestParticipantOi?.fiiIndexCallShort ?? null,
+      proIndexCallShort: latestParticipantOi?.proIndexCallShort ?? null,
+      proIndexPutShort: latestParticipantOi?.proIndexPutShort ?? null,
       niftyClose,
       niftyPrevClose,
       niftyChange,
@@ -1826,6 +1934,10 @@ export async function runFiiDiiHistoricalBacktest(params: {
       fiiNetOptionsBias: row.fiiNetOptionsBias ?? null,
       clientNetIndexFutures: row.clientNetIndexFutures ?? null,
       fiiVsClientFuturesSpread: row.fiiVsClientFuturesSpread ?? null,
+      fiiIndexPutLong: row.fiiIndexPutLong ?? null,
+      fiiIndexCallShort: row.fiiIndexCallShort ?? null,
+      proIndexCallShort: row.proIndexCallShort ?? null,
+      proIndexPutShort: row.proIndexPutShort ?? null,
       niftyClose: currentClose,
       niftyEma20,
       niftyAboveEma20,
@@ -2132,6 +2244,10 @@ export async function fetchFiiDiiPredictionByDate(params: {
       fiiNetOptionsBias: matchedParticipantOi?.fiiNetOptionsBias ?? null,
       clientNetIndexFutures: matchedParticipantOi?.clientNetIndexFutures ?? null,
       fiiVsClientFuturesSpread: matchedParticipantOi?.fiiVsClientFuturesSpread ?? null,
+      fiiIndexPutLong: matchedParticipantOi?.fiiIndexPutLong ?? null,
+      fiiIndexCallShort: matchedParticipantOi?.fiiIndexCallShort ?? null,
+      proIndexCallShort: matchedParticipantOi?.proIndexCallShort ?? null,
+      proIndexPutShort: matchedParticipantOi?.proIndexPutShort ?? null,
       niftyClose,
       niftyPrevClose,
       niftyChange,
@@ -3185,6 +3301,380 @@ function fmtOpt(val: number | null | undefined, suffix = ''): string {
   return `${sign}${val.toLocaleString('en-IN', { maximumFractionDigits: 2 })}${suffix}`;
 }
 
+interface NiftyFirst60Bar {
+  date: string;
+  open: number;
+  close: number;
+  high: number;
+  low: number;
+  returnPct: number;
+  source: 'DHAN_60M' | 'YAHOO_60M';
+}
+
+const FIRST_60_CACHE_TTL_MS = 10 * 60 * 1000;
+let first60Cache: { map: Map<string, NiftyFirst60Bar>; source: string; fetchedAtMs: number } | null = null;
+
+function epochToIstDateAndTime(tsVal: any): { date: string; minutes: number } | null {
+  const num = Number(tsVal);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  const sec = num > 1e11 ? Math.floor(num / 1000) : num;
+  const d = new Date(sec * 1000);
+  try {
+    const fmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    const parts = fmt.format(d).split(', ');
+    if (parts.length < 2) return null;
+    const [rawH, rawM] = parts[1].split(':').map((x) => parseInt(x, 10));
+    const h = rawH === 24 ? 0 : rawH;
+    return { date: parts[0].trim(), minutes: h * 60 + rawM };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchNiftyFirst60MinSeries(params: {
+  clientId?: string;
+  accessToken?: string;
+  forceRefresh?: boolean;
+}): Promise<{ map: Map<string, NiftyFirst60Bar>; source: string }> {
+  if (!params.forceRefresh && first60Cache && Date.now() - first60Cache.fetchedAtMs < FIRST_60_CACHE_TTL_MS) {
+    return { map: first60Cache.map, source: first60Cache.source };
+  }
+
+  const out = new Map<string, NiftyFirst60Bar>();
+  let usedDhan = false;
+  let usedYahoo = false;
+
+  // 1. Yahoo Finance 60m NIFTY (up to 60 trading days, works even without Dhan intraday token)
+  try {
+    const url = 'https://query1.finance.yahoo.com/v8/finance/chart/%5ENSEI?range=60d&interval=60m';
+    const res = await fetch(url, {
+      headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json' },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as any;
+      const result = json?.chart?.result?.[0];
+      const timestamps: number[] = Array.isArray(result?.timestamp) ? result.timestamp : [];
+      const quote = result?.indicators?.quote?.[0] || {};
+      const opens: Array<number | null> = quote.open || [];
+      const highs: Array<number | null> = quote.high || [];
+      const lows: Array<number | null> = quote.low || [];
+      const closes: Array<number | null> = quote.close || [];
+
+      for (let i = 0; i < timestamps.length; i++) {
+        const dt = epochToIstDateAndTime(timestamps[i]);
+        if (!dt) continue;
+        // First 60-minute candle starts at 09:15 AM IST (555 min)
+        if (dt.minutes < 550 || dt.minutes > 570) continue;
+        const o = opens[i];
+        const c = closes[i];
+        if (typeof o !== 'number' || typeof c !== 'number' || !Number.isFinite(o) || !Number.isFinite(c) || o <= 0) {
+          continue;
+        }
+        out.set(dt.date, {
+          date: dt.date,
+          open: round2(o),
+          close: round2(c),
+          high: typeof highs[i] === 'number' && Number.isFinite(highs[i]) ? round2(highs[i]!) : round2(Math.max(o, c)),
+          low: typeof lows[i] === 'number' && Number.isFinite(lows[i]) ? round2(lows[i]!) : round2(Math.min(o, c)),
+          returnPct: round2(((c - o) / o) * 100),
+          source: 'YAHOO_60M',
+        });
+        usedYahoo = true;
+      }
+    }
+  } catch {
+    // non-blocking
+  }
+
+  // 2. Dhan HQ 60m Intraday NIFTY (overlays Yahoo with broker-exact bars when credentials are available)
+  if (params.clientId && params.accessToken) {
+    try {
+      const todayIso = getIstGateStatus().istDate;
+      const fromIso = addDaysIso(todayIso, -85);
+      const res = await fetch('https://api.dhan.co/v2/charts/intraday', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'client-id': params.clientId,
+          'access-token': params.accessToken,
+        },
+        body: JSON.stringify({
+          securityId: '13',
+          exchangeSegment: 'IDX_I',
+          instrument: 'INDEX',
+          interval: '60',
+          oi: false,
+          fromDate: fromIso,
+          toDate: todayIso,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as any;
+        const times: any[] = data?.timestamp || data?.start_time || data?.t || [];
+        const opens: any[] = data?.open || [];
+        const highs: any[] = data?.high || [];
+        const lows: any[] = data?.low || [];
+        const closes: any[] = data?.close || [];
+        for (let i = 0; i < closes.length; i++) {
+          const dt = epochToIstDateAndTime(times[i]);
+          if (!dt || dt.minutes < 550 || dt.minutes > 570) continue;
+          const o = Number(opens[i]);
+          const c = Number(closes[i]);
+          if (!Number.isFinite(o) || !Number.isFinite(c) || o <= 0) continue;
+          out.set(dt.date, {
+            date: dt.date,
+            open: round2(o),
+            close: round2(c),
+            high: Number.isFinite(Number(highs[i])) ? round2(Number(highs[i])) : round2(Math.max(o, c)),
+            low: Number.isFinite(Number(lows[i])) ? round2(Number(lows[i])) : round2(Math.min(o, c)),
+            returnPct: round2(((c - o) / o) * 100),
+            source: 'DHAN_60M',
+          });
+          usedDhan = true;
+        }
+      }
+    } catch {
+      // non-blocking
+    }
+  }
+
+  const source = usedDhan && usedYahoo
+    ? 'Dhan HQ 60m + Yahoo 60m'
+    : usedDhan
+      ? 'Dhan HQ 60m'
+      : usedYahoo
+        ? 'Yahoo Finance 60m'
+        : 'Unavailable';
+
+  if (out.size > 0) {
+    first60Cache = { map: out, source, fetchedAtMs: Date.now() };
+  }
+  return { map: out, source };
+}
+
+const BACKTEST_180_CACHE_TTL_MS = 10 * 60 * 1000;
+let backtest180Cache: { rows: FiiDiiBacktestRow[]; fetchedAtMs: number } | null = null;
+
+async function getCached180DayRows(params: {
+  clientId?: string;
+  accessToken?: string;
+  providedRows?: FiiDiiBacktestRow[];
+}): Promise<FiiDiiBacktestRow[]> {
+  if (Array.isArray(params.providedRows) && params.providedRows.length >= 60) {
+    return params.providedRows;
+  }
+  if (backtest180Cache && Date.now() - backtest180Cache.fetchedAtMs < BACKTEST_180_CACHE_TTL_MS) {
+    return backtest180Cache.rows;
+  }
+  const bt = await runFiiDiiHistoricalBacktest({
+    days: 180,
+    clientId: params.clientId,
+    accessToken: params.accessToken,
+  });
+  if (bt.success && Array.isArray(bt.rows) && bt.rows.length > 0) {
+    backtest180Cache = { rows: bt.rows, fetchedAtMs: Date.now() };
+    return bt.rows;
+  }
+  return Array.isArray(params.providedRows) ? params.providedRows : [];
+}
+
+function getLsBand(ls: number | null | undefined): string {
+  if (ls === null || ls === undefined || !Number.isFinite(ls)) return 'UNKNOWN';
+  if (ls < 0.45) return 'EXTREME_SHORT';
+  if (ls < 0.8) return 'SHORT_LEAN';
+  if (ls <= 1.2) return 'BALANCED';
+  return 'LONG_LEAN';
+}
+
+function getVixBand(vix: number | null | undefined): string {
+  if (vix === null || vix === undefined || !Number.isFinite(vix)) return 'UNKNOWN';
+  if (vix < 13) return 'LOW';
+  if (vix <= 17) return 'NORMAL';
+  return 'HIGH';
+}
+
+function getCashMagnitude(val: number): string {
+  if (val >= 1500) return 'HEAVY_BUY';
+  if (val > 0) return 'BUY';
+  if (val <= -1500) return 'HEAVY_SELL';
+  return 'SELL';
+}
+
+function computeRegimeBaseRate(params: {
+  target: FiiDiiDailyPrediction;
+  targetFilteredBias: string;
+  targetIsExpiry: boolean;
+  allRows: FiiDiiBacktestRow[];
+  first60Map: Map<string, NiftyFirst60Bar>;
+  first60Source: string;
+}): FiiDiiRegimeBaseRate {
+  const { target, targetFilteredBias, targetIsExpiry, allRows, first60Map, first60Source } = params;
+
+  const targetLsBand = getLsBand(target.fiiLongShortRatio);
+  const targetVixBand = getVixBand(target.indiaVix);
+  const targetFiiMag = getCashMagnitude(target.fiiCash);
+  const targetDiiPos = target.diiCash >= 0;
+  const targetFutPos = target.fiiIndexFutures >= 0;
+  const targetFutHeavy = Math.abs(target.fiiIndexFutures) >= 1000;
+
+  const matchedFactors: string[] = [
+    `FII Cash ${targetFiiMag.replace('_', ' ')}`,
+    `DII ${targetDiiPos ? 'BUY' : 'SELL'}`,
+    `FII Idx Fut ${targetFutPos ? 'LONG' : 'SHORT'}${targetFutHeavy ? ' (>₹1k Cr)' : ''}`,
+  ];
+  if (targetLsBand !== 'UNKNOWN') matchedFactors.push(`FII L/S ${targetLsBand.replace('_', ' ')}`);
+  if (target.niftyAboveEma20 !== null && target.niftyAboveEma20 !== undefined) {
+    matchedFactors.push(`NIFTY ${target.niftyAboveEma20 ? '> 20-EMA' : '< 20-EMA'}`);
+  }
+  if (targetVixBand !== 'UNKNOWN') matchedFactors.push(`VIX ${targetVixBand}`);
+
+  // Use only settled prior sessions to prevent any look-ahead bias
+  const settledPrior = allRows.filter(
+    (r) =>
+      r.date < target.date &&
+      r.nextNiftyReturnPct !== null &&
+      r.nextNiftyReturnPct !== undefined &&
+      r.nextTradingDate !== null
+  );
+
+  const scored: Array<{
+    row: FiiDiiBacktestRow;
+    score: number;
+    first60ReturnPct: number | null;
+    gapPct: number | null;
+  }> = [];
+
+  for (const r of settledPrior) {
+    let score = 0;
+    // FII Cash direction & magnitude
+    if (getCashMagnitude(r.fiiCash) === targetFiiMag) score += 25;
+    else if ((r.fiiCash >= 0) === (target.fiiCash >= 0)) score += 14;
+
+    // DII Cash sign
+    if ((r.diiCash >= 0) === targetDiiPos) score += 10;
+
+    // FII Index Futures sign & magnitude
+    if ((r.fiiIndexFutures >= 0) === targetFutPos) {
+      score += 18;
+      if ((Math.abs(r.fiiIndexFutures) >= 1000) === targetFutHeavy) score += 6;
+    }
+
+    // FII Long/Short Ratio regime
+    if (targetLsBand !== 'UNKNOWN' && getLsBand(r.fiiLongShortRatio) === targetLsBand) score += 16;
+
+    // Price trend vs 20-EMA
+    if (
+      target.niftyAboveEma20 !== null &&
+      target.niftyAboveEma20 !== undefined &&
+      r.niftyAboveEma20 === target.niftyAboveEma20
+    ) {
+      score += 10;
+    }
+
+    // Volatility regime
+    if (targetVixBand !== 'UNKNOWN' && getVixBand(r.indiaVix) === targetVixBand) score += 7;
+
+    // Hedging bias & expiry alignment
+    if (r.filteredBias === targetFilteredBias) score += 5;
+    if (Boolean(r.isExpiryDay) === targetIsExpiry) score += 3;
+
+    const nextFirst60 = r.nextTradingDate ? first60Map.get(r.nextTradingDate) ?? null : null;
+    const gapPct =
+      nextFirst60 && r.niftyClose && r.niftyClose > 0
+        ? round2(((nextFirst60.open - r.niftyClose) / r.niftyClose) * 100)
+        : r.nextNiftyOpen && r.niftyClose && r.niftyClose > 0
+          ? round2(((r.nextNiftyOpen - r.niftyClose) / r.niftyClose) * 100)
+          : null;
+
+    scored.push({
+      row: r,
+      score,
+      first60ReturnPct: nextFirst60 ? nextFirst60.returnPct : null,
+      gapPct,
+    });
+  }
+
+  scored.sort((a, b) => b.score - a.score || b.row.date.localeCompare(a.row.date));
+  const selected = scored.slice(0, Math.min(25, Math.max(12, scored.filter((s) => s.score >= 55).length)));
+
+  const fullDayReturns = selected
+    .map((s) => s.row.nextNiftyReturnPct)
+    .filter((n): n is number => typeof n === 'number' && Number.isFinite(n));
+  const fullDayUps = fullDayReturns.filter((r) => r > 0).length;
+  const baseFullDayBullishPct =
+    fullDayReturns.length > 0 ? clampInt((fullDayUps / fullDayReturns.length) * 100, 5, 95, 50) : 50;
+  const avgNextDayReturnPct =
+    fullDayReturns.length > 0
+      ? round2(fullDayReturns.reduce((a, b) => a + b, 0) / fullDayReturns.length)
+      : null;
+
+  // Prefer matched analogs that have real first-60-min bars; if fewer than 5, widen to all prior days with first-60-min bars
+  let first60Pool = selected.filter((s) => s.first60ReturnPct !== null);
+  if (first60Pool.length < 5) {
+    first60Pool = scored.filter((s) => s.first60ReturnPct !== null).slice(0, 20);
+  }
+  const first60Ups = first60Pool.filter((s) => (s.first60ReturnPct ?? 0) > 0).length;
+  const baseFirst60BullishPct =
+    first60Pool.length > 0 ? clampInt((first60Ups / first60Pool.length) * 100, 5, 95, 50) : null;
+  const avgFirst60MovePct =
+    first60Pool.length > 0
+      ? round2(first60Pool.reduce((acc, s) => acc + (s.first60ReturnPct ?? 0), 0) / first60Pool.length)
+      : null;
+
+  const gapPool = first60Pool.filter((s) => s.gapPct !== null && Math.abs(s.gapPct) >= 0.15);
+  const avgGapPct =
+    gapPool.length > 0 ? round2(gapPool.reduce((acc, s) => acc + (s.gapPct ?? 0), 0) / gapPool.length) : null;
+  const fadeCount = gapPool.filter(
+    (s) => ((s.gapPct ?? 0) > 0 && (s.first60ReturnPct ?? 0) < 0) || ((s.gapPct ?? 0) < 0 && (s.first60ReturnPct ?? 0) > 0)
+  ).length;
+  const gapFadeRatePct = gapPool.length > 0 ? Math.round((fadeCount / gapPool.length) * 100) : null;
+
+  const analogs: FiiDiiRegimeAnalog[] = selected.slice(0, 6).map((s) => ({
+    date: s.row.date,
+    displayDate: s.row.displayDate,
+    similarityScore: s.score,
+    fiiCash: s.row.fiiCash,
+    fiiIndexFutures: s.row.fiiIndexFutures,
+    fiiLongShortRatio: s.row.fiiLongShortRatio ?? null,
+    nextDayReturnPct: s.row.nextNiftyReturnPct ?? null,
+    first60ReturnPct: s.first60ReturnPct,
+    gapPct: s.gapPct,
+  }));
+
+  return {
+    sampleSize: selected.length,
+    totalEvaluatedDays: settledPrior.length,
+    matchedFactors,
+    baseFullDayBullishPct,
+    baseFullDayBearishPct: 100 - baseFullDayBullishPct,
+    avgNextDayReturnPct,
+    first60SampleSize: first60Pool.length,
+    baseFirst60BullishPct,
+    baseFirst60BearishPct: baseFirst60BullishPct !== null ? 100 - baseFirst60BullishPct : null,
+    avgFirst60MovePct,
+    avgGapPct,
+    gapFadeRatePct,
+    first60DataSource: first60Source,
+    analogs,
+  };
+}
+
+function fmtCueText(label: string, cue: FiiDiiMacroCuePoint | null | undefined, suffix = ''): string {
+  if (!cue || cue.close === null) return `- ${label}: N/A`;
+  return `- ${label}: ${cue.close.toLocaleString('en-IN', { maximumFractionDigits: 2 })}${suffix} (${fmtOpt(cue.changePct, '%')})`;
+}
+
 export async function analyzeFiiDiiDayWithSuperAi(params: {
   daily?: FiiDiiDailyPrediction;
   date?: string;
@@ -3233,16 +3723,11 @@ export async function analyzeFiiDiiDayWithSuperAi(params: {
       if (latestRes.success && latestRes.latest) {
         targetDaily = latestRes.latest;
       } else {
-        // If today's live fetch is gated before 8 PM IST, fall back to loading the latest completed session.
         if (trailingRows.length === 0) {
-          const bt = await runFiiDiiHistoricalBacktest({
-            days: 14,
+          trailingRows = await getCached180DayRows({
             clientId: params.clientId,
             accessToken: params.accessToken,
           });
-          if (bt.success && bt.rows?.length) {
-            trailingRows = bt.rows;
-          }
         }
         const mostRecentRow = [...trailingRows].sort((a, b) => b.date.localeCompare(a.date))[0];
         if (mostRecentRow) {
@@ -3275,23 +3760,30 @@ export async function analyzeFiiDiiDayWithSuperAi(params: {
     };
   }
 
-  // Enrich with trailing sessions for delta Long/Short & rolling momentum (non-blocking)
-  if (trailingRows.length < 6) {
-    try {
-      const bt = await runFiiDiiHistoricalBacktest({
-        days: 15,
-        clientId: params.clientId,
-        accessToken: params.accessToken,
-      });
-      if (bt.success && Array.isArray(bt.rows) && bt.rows.length > 0) {
-        trailingRows = bt.rows;
-      }
-    } catch {
-      // Proceed with whatever context we already have
-    }
-  }
+  // Load 180-day rows, macro confluence cues, exact gross OI (if missing on cached daily), and 60m opening-hour bars in parallel
+  const [rows180, confluenceSeries, first60Res, freshTargetOi] = await Promise.all([
+    getCached180DayRows({
+      clientId: params.clientId,
+      accessToken: params.accessToken,
+      providedRows: trailingRows,
+    }).catch(() => trailingRows),
+    fetchMarketConfluenceSeries(),
+    fetchNiftyFirst60MinSeries({
+      clientId: params.clientId,
+      accessToken: params.accessToken,
+    }),
+    targetDaily.fiiIndexPutLong === undefined || targetDaily.proIndexCallShort === undefined
+      ? fetchNseParticipantOiForDate(targetDaily.date).catch(() => null)
+      : Promise.resolve(null),
+  ]);
 
-  const priorRowsDesc = [...trailingRows]
+  const effectiveRows = rows180.length > 0 ? rows180 : trailingRows;
+  const fiiIndexPutLong = targetDaily.fiiIndexPutLong ?? freshTargetOi?.fiiIndexPutLong ?? null;
+  const fiiIndexCallShort = targetDaily.fiiIndexCallShort ?? freshTargetOi?.fiiIndexCallShort ?? null;
+  const proIndexCallShort = targetDaily.proIndexCallShort ?? freshTargetOi?.proIndexCallShort ?? null;
+  const proIndexPutShort = targetDaily.proIndexPutShort ?? freshTargetOi?.proIndexPutShort ?? null;
+
+  const priorRowsDesc = [...effectiveRows]
     .filter((r) => r.date < targetDaily!.date)
     .sort((a, b) => b.date.localeCompare(a.date));
   const prevRow = priorRowsDesc[0] || null;
@@ -3313,14 +3805,14 @@ export async function analyzeFiiDiiDayWithSuperAi(params: {
     fiiIndexOptions: targetDaily.fiiIndexOptions ?? null,
     fiiLongShortRatio: targetDaily.fiiLongShortRatio ?? null,
     deltaLongShortRatio,
-    fiiIndexFutureLong: targetDaily.fiiIndexFutureLong ?? null,
-    fiiIndexFutureShort: targetDaily.fiiIndexFutureShort ?? null,
-    fiiIndexPutLong: targetDaily.fiiNetPutOi ?? null,
-    fiiIndexCallShort: null,
-    proIndexCallShort: null,
-    proIndexPutShort: null,
+    fiiIndexFutureLong: targetDaily.fiiIndexFutureLong ?? freshTargetOi?.fiiIndexFutureLong ?? null,
+    fiiIndexFutureShort: targetDaily.fiiIndexFutureShort ?? freshTargetOi?.fiiIndexFutureShort ?? null,
+    fiiIndexPutLong,
+    fiiIndexCallShort,
+    proIndexCallShort,
+    proIndexPutShort,
     prevFiiIndexFutureShort: prevRow?.fiiIndexFutureShort ?? null,
-    prevFiiIndexPutLong: prevRow?.fiiNetPutOi ?? null,
+    prevFiiIndexPutLong: prevRow?.fiiIndexPutLong ?? null,
   });
 
   const rolling3dFiiCash =
@@ -3340,6 +3832,28 @@ export async function analyzeFiiDiiDayWithSuperAi(params: {
           )
         : null;
 
+  const macroCues = buildMacroCuesForDate(confluenceSeries, targetDaily.date);
+
+  const regimeBaseRate = computeRegimeBaseRate({
+    target: targetDaily,
+    targetFilteredBias: hedgingEval.filteredBias,
+    targetIsExpiry: hedgingEval.isExpiryDay,
+    allRows: effectiveRows,
+    first60Map: first60Res.map,
+    first60Source: first60Res.source,
+  });
+
+  const targetDt = new Date(`${targetDaily.date}T00:00:00Z`);
+  const isScheduledExpiry =
+    targetDaily.date >= '2025-09-01' ? targetDt.getUTCDay() === 2 : targetDt.getUTCDay() === 4;
+  const expiryLabel = hedgingEval.isExpiryDay
+    ? isScheduledExpiry
+      ? targetDaily.date >= '2025-09-01'
+        ? 'Tuesday Expiry'
+        : 'Thursday Expiry'
+      : 'Rollover Spike'
+    : 'Non-Expiry';
+
   const contextSnapshot: FiiDiiSuperAiContextSnapshot = {
     fiiCash: targetDaily.fiiCash,
     diiCash: targetDaily.diiCash,
@@ -3350,16 +3864,21 @@ export async function analyzeFiiDiiDayWithSuperAi(params: {
     fiiLongShortRatio: targetDaily.fiiLongShortRatio ?? null,
     fiiLongRatioPct: targetDaily.fiiLongRatioPct ?? null,
     deltaLongShortRatio,
-    fiiNetCallOi: targetDaily.fiiNetCallOi ?? null,
-    fiiNetPutOi: targetDaily.fiiNetPutOi ?? null,
-    fiiVsClientFuturesSpread: targetDaily.fiiVsClientFuturesSpread ?? null,
+    fiiNetCallOi: targetDaily.fiiNetCallOi ?? freshTargetOi?.fiiNetCallOi ?? null,
+    fiiNetPutOi: targetDaily.fiiNetPutOi ?? freshTargetOi?.fiiNetPutOi ?? null,
+    fiiIndexPutLong,
+    fiiIndexCallShort,
+    proIndexCallShort,
+    proIndexPutShort,
+    fiiVsClientFuturesSpread: targetDaily.fiiVsClientFuturesSpread ?? freshTargetOi?.fiiVsClientFuturesSpread ?? null,
     niftyClose: targetDaily.niftyClose ?? null,
     niftyChangePct: targetDaily.niftyChangePct ?? null,
     niftyAboveEma20: targetDaily.niftyAboveEma20 ?? null,
     indiaVix: targetDaily.indiaVix ?? null,
     indiaVixChangePct: targetDaily.indiaVixChangePct ?? null,
-    sp500ChangePct: targetDaily.sp500ChangePct ?? null,
+    sp500ChangePct: macroCues.sp500?.changePct ?? targetDaily.sp500ChangePct ?? null,
     isExpiryDay: hedgingEval.isExpiryDay,
+    expiryLabel,
     rawVerdict: targetDaily.verdict,
     filteredIntent: hedgingEval.filteredIntent,
     filteredBias: hedgingEval.filteredBias,
@@ -3384,62 +3903,93 @@ export async function analyzeFiiDiiDayWithSuperAi(params: {
           .join('\n')
       : '- No prior sessions supplied';
 
-  const systemInstruction = `You are Super AI, a veteran Head of Institutional Equity Derivatives & Flow Strategy with 20+ years reading NSE India FII/DII cash, index futures, stock futures, participant OI, India VIX, and global overnight cues.
+  const analogsText =
+    regimeBaseRate.analogs.length > 0
+      ? regimeBaseRate.analogs
+          .map(
+            (a) =>
+              `- ${a.displayDate} (sim ${a.similarityScore}): FII Cash ${fmtOpt(a.fiiCash, ' Cr')}, Fut ${fmtOpt(
+                a.fiiIndexFutures,
+                ' Cr',
+              )}, L/S ${a.fiiLongShortRatio ?? 'N/A'} -> Next Day ${fmtOpt(a.nextDayReturnPct, '%')}, Gap ${fmtOpt(
+                a.gapPct,
+                '%',
+              )}, First 60m ${fmtOpt(a.first60ReturnPct, '%')}`,
+          )
+          .join('\n')
+      : '- Insufficient historical analogs';
 
-Analyze the exact post-market institutional session provided and forecast the next trading session, specifically separating:
-1. Full-session probabilistic bias (bullishPct and bearishPct MUST be integers summing to exactly 100).
-2. First 60 minutes (09:15 AM - 10:15 AM IST) opening drive move: BULLISH, BEARISH, or VOLATILE_NEUTRAL, with first60MinBullishPct and first60MinBearishPct summing to exactly 100.
+  const systemInstruction = `You are Super AI, a calibrated Institutional Equity Derivatives & Flow Strategist with 20+ years trading NSE India NIFTY flows.
 
-Analytical rules:
-- Distinguish genuine directional conviction from expiry-day rollover noise, hedged cash buying (FII buys cash while dumping index futures), and short-covering bounces vs fresh long buildup.
-- Pay special attention to FII vs Client (retail) divergence, FII Long/Short ratio and day-over-day delta, 3-day and 5-day rolling FII cash momentum, NIFTY position vs 20-EMA, India VIX level/spike, and S&P 500 overnight cue.
-- For the first 60 minutes (09:15-10:15 IST), focus on overnight positioning traps, gap-up/gap-down fade risks, opening range breakout/breakdown behavior, and VIX-driven whip risk.
-- Cite concrete numbers from the session data in every bullet and explanation. Never invent unprovided prices or strike numbers. Keep tone crisp, institutional, decisive, and practical for an active trader.`;
+Your job is to produce CALIBRATED, EVIDENCE-ANCHORED probabilities for the NEXT trading session:
+1. Full-session probability split: bullishPct + bearishPct = 100.
+2. First 60 minutes (09:15 AM - 10:15 AM IST) opening drive: BULLISH, BEARISH, or VOLATILE_NEUTRAL, with first60MinBullishPct + first60MinBearishPct = 100.
 
-  const inputPrompt = `Analyze the following Indian equity institutional flow session for ${targetDaily.displayDate} (${targetDaily.date}) and forecast the NEXT trading session (overall day + first 60 minutes 09:15-10:15 AM IST):
+CRITICAL CALIBRATION RULES (DO NOT IGNORE):
+- You are given the ACTUAL 180-day empirical base rates from matched historical regime analogs. Treat those base rates as your statistical anchor!
+- Do NOT make extreme uncalibrated calls like 85/15 unless the evidence is overwhelming. Normally adjust AT MOST ±15 percentage points from the empirical base rate, and justify every adjustment in adjustmentNotes using concrete macro, Pro/FII gross OI, hedging, or price-action catalysts.
+- Distinguish gross FII Put Long / Call Short and Pro desk Call/Put writing from headline net futures.
+- For the first 60 minutes (09:15-10:15 AM IST), weigh overnight macro drivers (Nasdaq futures, S&P 500, USD/INR, DXY, Brent crude, US 10Y yield), gap-fade rate from historical analogs, previous-day High/Low range, and India VIX. When signals conflict or gap-fade rate is >= 55%, favor VOLATILE_NEUTRAL and moderate percentages (45-55%).
+- Never invent unprovided prices or option strikes. Cite exact numbers in every field.`;
 
-=== CURRENT SESSION INSTITUTIONAL DATA ===
-- Date: ${targetDaily.displayDate} (${targetDaily.date}) | Expiry Day (Thu): ${hedgingEval.isExpiryDay ? 'YES' : 'NO'}
+  const inputPrompt = `Analyze ${targetDaily.displayDate} (${targetDaily.date}) and produce a CALIBRATED forecast for the NEXT trading session:
+
+=== 180-DAY EMPIRICAL REGIME BASE RATE (YOUR STATISTICAL ANCHOR) ===
+- Matched Analog Count: ${regimeBaseRate.sampleSize} closest sessions out of ${regimeBaseRate.totalEvaluatedDays} settled prior days
+- Matched Regime Factors: ${regimeBaseRate.matchedFactors.join(', ')}
+- Full-Session Historical Base Rate: ${regimeBaseRate.baseFullDayBullishPct}% Bullish / ${regimeBaseRate.baseFullDayBearishPct}% Bearish (Avg Next-Day Return: ${fmtOpt(regimeBaseRate.avgNextDayReturnPct, '%')})
+- First 60-Min (09:15-10:15 IST) Historical Base Rate (${regimeBaseRate.first60SampleSize} bars via ${regimeBaseRate.first60DataSource}): ${
+    regimeBaseRate.baseFirst60BullishPct !== null
+      ? `${regimeBaseRate.baseFirst60BullishPct}% Bullish / ${regimeBaseRate.baseFirst60BearishPct}% Bearish`
+      : 'Unavailable (anchor near 50/50 unless strong macro cue)'
+  } (Avg First-60m Move: ${fmtOpt(regimeBaseRate.avgFirst60MovePct, '%')}, Avg Opening Gap: ${fmtOpt(
+    regimeBaseRate.avgGapPct,
+    '%',
+  )}, Gap-Fade Rate: ${regimeBaseRate.gapFadeRatePct !== null ? `${regimeBaseRate.gapFadeRatePct}%` : 'N/A'})
+- Closest Historical Analogs:
+${analogsText}
+
+=== CURRENT SESSION INSTITUTIONAL & GROSS PARTICIPANT OI ===
+- Date: ${targetDaily.displayDate} (${targetDaily.date}) | Expiry Status: ${expiryLabel}
 - FII Cash Net: ${fmtOpt(targetDaily.fiiCash, ' Cr')} (Buy: ${fmtOpt(targetDaily.fiiCashBuy, ' Cr')}, Sell: ${fmtOpt(targetDaily.fiiCashSell, ' Cr')})
 - DII Cash Net: ${fmtOpt(targetDaily.diiCash, ' Cr')} (Buy: ${fmtOpt(targetDaily.diiCashBuy, ' Cr')}, Sell: ${fmtOpt(targetDaily.diiCashSell, ' Cr')})
 - Combined Cash Net: ${fmtOpt(targetDaily.combinedCash, ' Cr')}
-- FII Index Futures Net: ${fmtOpt(targetDaily.fiiIndexFutures, ' Cr')}
-- FII Stock Futures Net: ${fmtOpt(targetDaily.fiiStockFutures, ' Cr')}
-- FII Index Options Net: ${fmtOpt(targetDaily.fiiIndexOptions, ' Cr')}
+- FII Index Futures Net: ${fmtOpt(targetDaily.fiiIndexFutures, ' Cr')} | FII Stock Futures Net: ${fmtOpt(targetDaily.fiiStockFutures, ' Cr')} | FII Index Options Net: ${fmtOpt(targetDaily.fiiIndexOptions, ' Cr')}
 - FII Long/Short Ratio: ${targetDaily.fiiLongShortRatio ?? 'N/A'} (${targetDaily.fiiLongRatioPct ?? 'N/A'}% Long | Δ vs prev: ${fmtOpt(deltaLongShortRatio)})
-- FII Index Fut OI Contracts: Long ${fmtOpt(targetDaily.fiiIndexFutureLong)}, Short ${fmtOpt(targetDaily.fiiIndexFutureShort)}
-- FII Net Call OI: ${fmtOpt(targetDaily.fiiNetCallOi)} | FII Net Put OI: ${fmtOpt(targetDaily.fiiNetPutOi)} | Options Bias: ${fmtOpt(targetDaily.fiiNetOptionsBias)}
-- Client (Retail) Net Index Fut: ${fmtOpt(targetDaily.clientNetIndexFutures)} | FII vs Client Spread: ${fmtOpt(targetDaily.fiiVsClientFuturesSpread)}
+- FII Index Fut OI Contracts: Long ${fmtOpt(targetDaily.fiiIndexFutureLong)}, Short ${fmtOpt(targetDaily.fiiIndexFutureShort)} (Prev Short: ${fmtOpt(prevRow?.fiiIndexFutureShort)})
+- FII Gross Options OI: Put Long ${fmtOpt(fiiIndexPutLong)} (Prev: ${fmtOpt(prevRow?.fiiIndexPutLong)}), Call Short ${fmtOpt(fiiIndexCallShort)}, Net Call ${fmtOpt(contextSnapshot.fiiNetCallOi)}, Net Put ${fmtOpt(contextSnapshot.fiiNetPutOi)}
+- PRO Desk Gross Options OI: Call Short ${fmtOpt(proIndexCallShort)}, Put Short ${fmtOpt(proIndexPutShort)}
+- Client (Retail) Net Index Fut: ${fmtOpt(targetDaily.clientNetIndexFutures)} | FII vs Client Spread: ${fmtOpt(contextSnapshot.fiiVsClientFuturesSpread)}
 - 3-Day Rolling FII Cash: ${fmtOpt(rolling3dFiiCash, ' Cr')} | 5-Day Rolling FII Cash: ${fmtOpt(rolling5dFiiCash, ' Cr')}
 
-=== MARKET, VOLATILITY & GLOBAL CUES ===
+=== NIFTY PRICE STRUCTURE, VOLATILITY & OVERNIGHT MACRO CUES ===
 - NIFTY Close: ${targetDaily.niftyClose ?? 'N/A'} (Change: ${fmtOpt(targetDaily.niftyChange, ' pts')} / ${fmtOpt(targetDaily.niftyChangePct, '%')})
+- NIFTY Session Range: Open ${macroCues.niftyPrevOpen ?? 'N/A'} | High ${macroCues.niftyPrevHigh ?? 'N/A'} | Low ${macroCues.niftyPrevLow ?? 'N/A'} (Range: ${fmtOpt(macroCues.niftyPrevRangePct, '%')})
 - NIFTY 20-EMA: ${targetDaily.niftyEma20 ?? 'N/A'} | Above 20-EMA: ${targetDaily.niftyAboveEma20 === true ? 'YES' : targetDaily.niftyAboveEma20 === false ? 'NO' : 'N/A'}
 - India VIX: ${targetDaily.indiaVix ?? 'N/A'} (Change: ${fmtOpt(targetDaily.indiaVixChangePct, '%')})
-- S&P 500 Close: ${targetDaily.sp500Close ?? 'N/A'} (Change: ${fmtOpt(targetDaily.sp500ChangePct, '%')})
+${fmtCueText('S&P 500 (Prev US Close)', macroCues.sp500)}
+${fmtCueText('Nasdaq 100 Futures (NQ=F)', macroCues.nasdaqFutures)}
+${fmtCueText('USD/INR (Rupee pressure)', macroCues.usdInr)}
+${fmtCueText('DXY Dollar Index', macroCues.dxy)}
+${fmtCueText('Brent Crude ($/bbl)', macroCues.brentCrude)}
+${fmtCueText('US 10Y Treasury Yield', macroCues.us10yYield, '%')}
 
-=== EXISTING FORMULA & HEDGING FILTER READOUT ===
+=== FORMULA & HEDGING FILTER READOUT ===
 - Raw 4-Condition Formula Verdict: ${targetDaily.verdict} (${targetDaily.verdictReason})
 - Composite Score: ${targetDaily.compositeTrend ?? 'N/A'} (${targetDaily.compositeScore ?? 'N/A'}/${targetDaily.compositeMaxScore ?? 'N/A'})
 - Hedging Filter Intent: ${hedgingEval.filteredIntent} | Bias: ${hedgingEval.filteredBias} | Divergence Score: ${hedgingEval.hedgeDivergenceScore}/100
 - Hedging Clue: ${hedgingEval.hedgeClueSummary}
 
-=== TRAILING PRIOR SESSIONS (MOST RECENT FIRST) ===
+=== TRAILING 5 SESSIONS ===
 ${priorSessionsText}
 
-Return the structured JSON forecast matching the required schema. Ensure bullishPct + bearishPct = 100 and first60MinBullishPct + first60MinBearishPct = 100.`;
+Return the structured JSON forecast matching the required schema.`;
 
   const responseSchema = {
     type: 'object',
     properties: {
-      bullishPct: {
-        type: 'integer',
-        description: 'Integer probability (0-100) that the next session leans bullish overall. bullishPct + bearishPct must equal 100.',
-      },
-      bearishPct: {
-        type: 'integer',
-        description: 'Integer probability (0-100) that the next session leans bearish overall. bullishPct + bearishPct must equal 100.',
-      },
+      bullishPct: { type: 'integer' },
+      bearishPct: { type: 'integer' },
       overallStance: {
         type: 'string',
         enum: [
@@ -3459,47 +4009,20 @@ Return the structured JSON forecast matching the required schema. Ensure bullish
       first60MinMove: {
         type: 'string',
         enum: ['BULLISH', 'BEARISH', 'VOLATILE_NEUTRAL'],
-        description: 'Predicted initial move direction during the first 60 minutes (09:15 AM - 10:15 AM IST).',
       },
-      first60MinBullishPct: {
-        type: 'integer',
-        description: 'Integer bullish probability (0-100) for the first 60 minutes (09:15-10:15 AM IST). Must sum with first60MinBearishPct to 100.',
-      },
-      first60MinBearishPct: {
-        type: 'integer',
-        description: 'Integer bearish probability (0-100) for the first 60 minutes (09:15-10:15 AM IST). Must sum with first60MinBullishPct to 100.',
-      },
-      first60MinHeadline: {
+      first60MinBullishPct: { type: 'integer' },
+      first60MinBearishPct: { type: 'integer' },
+      first60MinHeadline: { type: 'string' },
+      first60MinPlaybook: { type: 'string' },
+      executiveSummary: { type: 'string' },
+      adjustmentNotes: {
         type: 'string',
-        description: 'Short crisp headline describing the expected opening-hour tape (max 14 words).',
+        description: '1-3 concise sentences explaining how and why you adjusted the full-day and first-60-min odds relative to the 180-day empirical base rate.',
       },
-      first60MinPlaybook: {
-        type: 'string',
-        description: 'Detailed 2-4 sentence opening-hour (09:15-10:15 AM IST) institutional execution playbook covering gap risk, trap zones, and confirmation triggers.',
-      },
-      executiveSummary: {
-        type: 'string',
-        description: 'Concise 2-4 sentence institutional desk thesis summarizing why flows point to the stated bullish/bearish % split.',
-      },
-      bullishDrivers: {
-        type: 'array',
-        items: { type: 'string' },
-        description: 'Up to 4 concise data-backed bullish factors.',
-      },
-      bearishDrivers: {
-        type: 'array',
-        items: { type: 'string' },
-        description: 'Up to 4 concise data-backed bearish factors.',
-      },
-      riskWarnings: {
-        type: 'array',
-        items: { type: 'string' },
-        description: 'Up to 4 concrete hedging traps, expiry distortions, VIX spikes, or conflicting signals.',
-      },
-      keyLevelsAndPlan: {
-        type: 'string',
-        description: 'Practical 2-4 sentence intraday risk & execution checklist (what confirms the thesis vs what invalidates it).',
-      },
+      bullishDrivers: { type: 'array', items: { type: 'string' } },
+      bearishDrivers: { type: 'array', items: { type: 'string' } },
+      riskWarnings: { type: 'array', items: { type: 'string' } },
+      keyLevelsAndPlan: { type: 'string' },
     },
     required: [
       'bullishPct',
@@ -3512,6 +4035,7 @@ Return the structured JSON forecast matching the required schema. Ensure bullish
       'first60MinHeadline',
       'first60MinPlaybook',
       'executiveSummary',
+      'adjustmentNotes',
       'bullishDrivers',
       'bearishDrivers',
       'riskWarnings',
@@ -3564,8 +4088,23 @@ Return the structured JSON forecast matching the required schema. Ensure bullish
       };
     }
 
-    const overallPair = normalizePairPct(parsed.bullishPct, parsed.bearishPct);
-    const first60Pair = normalizePairPct(parsed.first60MinBullishPct, parsed.first60MinBearishPct);
+    const overallPairRaw = normalizePairPct(parsed.bullishPct, parsed.bearishPct);
+    const first60PairRaw = normalizePairPct(parsed.first60MinBullishPct, parsed.first60MinBearishPct);
+
+    // Enforce gentle calibration guardrail: keep forecast within ±18 pts of 180-day base rate when sample >= 8
+    let calibratedFullBull = overallPairRaw.bullishPct;
+    if (regimeBaseRate.sampleSize >= 8) {
+      const minB = Math.max(15, regimeBaseRate.baseFullDayBullishPct - 18);
+      const maxB = Math.min(85, regimeBaseRate.baseFullDayBullishPct + 18);
+      calibratedFullBull = Math.max(minB, Math.min(maxB, calibratedFullBull));
+    }
+    let calibratedFirst60Bull = first60PairRaw.bullishPct;
+    if (regimeBaseRate.baseFirst60BullishPct !== null && regimeBaseRate.first60SampleSize >= 8) {
+      const minB60 = Math.max(15, regimeBaseRate.baseFirst60BullishPct - 18);
+      const maxB60 = Math.min(85, regimeBaseRate.baseFirst60BullishPct + 18);
+      calibratedFirst60Bull = Math.max(minB60, Math.min(maxB60, calibratedFirst60Bull));
+    }
+
     const confidenceRaw = String(parsed.confidenceLevel || 'MEDIUM').toUpperCase();
     const confidenceLevel: 'HIGH' | 'MEDIUM' | 'LOW' =
       confidenceRaw === 'HIGH' || confidenceRaw === 'LOW' ? confidenceRaw : 'MEDIUM';
@@ -3574,16 +4113,16 @@ Return the structured JSON forecast matching the required schema. Ensure bullish
       date: targetDaily.date,
       displayDate: targetDaily.displayDate,
       analyzedAt: new Date().toISOString(),
-      bullishPct: overallPair.bullishPct,
-      bearishPct: overallPair.bearishPct,
-      overallStance: normalizeStance(parsed.overallStance, overallPair.bullishPct),
+      bullishPct: calibratedFullBull,
+      bearishPct: 100 - calibratedFullBull,
+      overallStance: normalizeStance(parsed.overallStance, calibratedFullBull),
       confidenceLevel,
-      first60MinMove: normalizeFirst60Move(parsed.first60MinMove, first60Pair.bullishPct),
-      first60MinBullishPct: first60Pair.bullishPct,
-      first60MinBearishPct: first60Pair.bearishPct,
+      first60MinMove: normalizeFirst60Move(parsed.first60MinMove, calibratedFirst60Bull),
+      first60MinBullishPct: calibratedFirst60Bull,
+      first60MinBearishPct: 100 - calibratedFirst60Bull,
       first60MinHeadline:
         String(parsed.first60MinHeadline || '').trim() ||
-        `Opening 60 minutes lean ${first60Pair.bullishPct >= 50 ? 'bullish' : 'bearish'} (${first60Pair.bullishPct}% / ${first60Pair.bearishPct}%)`,
+        `Opening 60 minutes lean ${calibratedFirst60Bull >= 50 ? 'bullish' : 'bearish'} (${calibratedFirst60Bull}% / ${100 - calibratedFirst60Bull}%)`,
       first60MinPlaybook: String(parsed.first60MinPlaybook || '').trim(),
       executiveSummary: String(parsed.executiveSummary || '').trim(),
       bullishDrivers: normalizeStringList(parsed.bullishDrivers, 5),
@@ -3591,7 +4130,15 @@ Return the structured JSON forecast matching the required schema. Ensure bullish
       riskWarnings: normalizeStringList(parsed.riskWarnings, 5),
       keyLevelsAndPlan: String(parsed.keyLevelsAndPlan || '').trim(),
       contextSnapshot,
-      analystLabel: 'Super AI Desk Analyst',
+      macroCues,
+      regimeBaseRate,
+      adjustmentNotes: String(parsed.adjustmentNotes || '').trim(),
+      baseRateDeltaFullDay: calibratedFullBull - regimeBaseRate.baseFullDayBullishPct,
+      baseRateDeltaFirst60:
+        regimeBaseRate.baseFirst60BullishPct !== null
+          ? calibratedFirst60Bull - regimeBaseRate.baseFirst60BullishPct
+          : null,
+      analystLabel: 'Super AI Desk Analyst (Calibrated)',
     };
 
     return {
@@ -3610,6 +4157,186 @@ Return the structured JSON forecast matching the required schema. Ensure bullish
       error: message,
     };
   }
+}
+
+export async function evaluateSavedSuperAiAnalyses(params: {
+  analyses: Array<{
+    date: string;
+    displayDate: string;
+    bullishPct: number;
+    first60MinMove: 'BULLISH' | 'BEARISH' | 'VOLATILE_NEUTRAL';
+    first60MinBullishPct: number;
+  }>;
+  clientId?: string;
+  accessToken?: string;
+}): Promise<FiiDiiEvaluateAnalysesResponse & { status: number }> {
+  const gateStatus = getIstGateStatus();
+  const list = Array.isArray(params.analyses) ? params.analyses.filter((a) => a && typeof a.date === 'string') : [];
+  if (list.length === 0) {
+    return {
+      status: 200,
+      success: true,
+      gateStatus,
+      scorecard: {
+        totalAnalyses: 0,
+        fullDayGradedCount: 0,
+        fullDayHits: 0,
+        fullDayMisses: 0,
+        fullDayHitRatePct: null,
+        avgFullDayBrier: null,
+        first60GradedCount: 0,
+        first60Hits: 0,
+        first60Misses: 0,
+        first60HitRatePct: null,
+        avgFirst60Brier: null,
+        rows: [],
+      },
+    };
+  }
+
+  const [confluenceSeries, first60Res] = await Promise.all([
+    fetchMarketConfluenceSeries(),
+    fetchNiftyFirst60MinSeries({
+      clientId: params.clientId,
+      accessToken: params.accessToken,
+    }),
+  ]);
+
+  const sortedNiftyDates = Array.from(confluenceSeries.nseiMap.keys()).sort((a, b) => a.localeCompare(b));
+  let fullDayHits = 0;
+  let fullDayMisses = 0;
+  let fullDayBrierSum = 0;
+  let fullDayBrierCount = 0;
+
+  let first60Hits = 0;
+  let first60Misses = 0;
+  let first60BrierSum = 0;
+  let first60BrierCount = 0;
+
+  const evalRows: FiiDiiAnalysisEvaluationRow[] = [];
+
+  for (const item of [...list].sort((a, b) => b.date.localeCompare(a.date))) {
+    const baseClose = confluenceSeries.nseiMap.get(item.date) ?? null;
+    const nextDate = sortedNiftyDates.find((d) => d > item.date) ?? null;
+    const nextClose = nextDate ? confluenceSeries.nseiMap.get(nextDate) ?? null : null;
+
+    let actualNextDayReturnPct: number | null = null;
+    let actualNextDayDirection: 'UP' | 'DOWN' | 'FLAT' | 'PENDING' = 'PENDING';
+    let fullDayOutcome: 'HIT' | 'MISS' | 'FLAT' | 'PENDING' = 'PENDING';
+    let brierFullDay: number | null = null;
+
+    if (baseClose !== null && nextClose !== null && baseClose > 0) {
+      actualNextDayReturnPct = round2(((nextClose - baseClose) / baseClose) * 100);
+      actualNextDayDirection =
+        Math.abs(actualNextDayReturnPct) < 0.05
+          ? 'FLAT'
+          : actualNextDayReturnPct > 0
+            ? 'UP'
+            : 'DOWN';
+      const predProb = Math.max(0, Math.min(1, item.bullishPct / 100));
+      if (actualNextDayDirection === 'FLAT') {
+        fullDayOutcome = 'FLAT';
+      } else {
+        const y = actualNextDayDirection === 'UP' ? 1 : 0;
+        brierFullDay = round2((predProb - y) ** 2 * 100) / 100;
+        fullDayBrierSum += (predProb - y) ** 2;
+        fullDayBrierCount++;
+        const predBull = item.bullishPct >= 50;
+        if ((predBull && y === 1) || (!predBull && y === 0)) {
+          fullDayOutcome = 'HIT';
+          fullDayHits++;
+        } else {
+          fullDayOutcome = 'MISS';
+          fullDayMisses++;
+        }
+      }
+    }
+
+    const f60 = nextDate ? first60Res.map.get(nextDate) ?? null : null;
+    let actualGapPct: number | null = null;
+    let actualFirst60Direction: 'UP' | 'DOWN' | 'CHOP' | 'PENDING' = 'PENDING';
+    let first60Outcome: 'HIT' | 'MISS' | 'CHOP' | 'PENDING' = 'PENDING';
+    let brierFirst60: number | null = null;
+
+    if (f60) {
+      if (baseClose !== null && baseClose > 0) {
+        actualGapPct = round2(((f60.open - baseClose) / baseClose) * 100);
+      }
+      actualFirst60Direction =
+        Math.abs(f60.returnPct) < 0.08 ? 'CHOP' : f60.returnPct > 0 ? 'UP' : 'DOWN';
+
+      if (actualFirst60Direction === 'CHOP') {
+        first60Outcome = item.first60MinMove === 'VOLATILE_NEUTRAL' ? 'HIT' : 'CHOP';
+        if (item.first60MinMove === 'VOLATILE_NEUTRAL') first60Hits++;
+      } else {
+        const y60 = actualFirst60Direction === 'UP' ? 1 : 0;
+        const p60 = Math.max(0, Math.min(1, item.first60MinBullishPct / 100));
+        brierFirst60 = round2((p60 - y60) ** 2 * 100) / 100;
+        first60BrierSum += (p60 - y60) ** 2;
+        first60BrierCount++;
+
+        const predBull60 =
+          item.first60MinMove === 'BULLISH' ||
+          (item.first60MinMove === 'VOLATILE_NEUTRAL' && item.first60MinBullishPct >= 50);
+        if ((predBull60 && y60 === 1) || (!predBull60 && y60 === 0)) {
+          first60Outcome = 'HIT';
+          first60Hits++;
+        } else {
+          first60Outcome = 'MISS';
+          first60Misses++;
+        }
+      }
+    }
+
+    evalRows.push({
+      date: item.date,
+      displayDate: item.displayDate,
+      nextTradingDate: nextDate,
+      predictedBullishPct: item.bullishPct,
+      predictedFirst60Move: item.first60MinMove,
+      predictedFirst60BullishPct: item.first60MinBullishPct,
+      actualNextDayReturnPct,
+      actualNextDayDirection,
+      fullDayOutcome,
+      brierFullDay,
+      actualGapPct,
+      actualFirst60Open: f60?.open ?? null,
+      actualFirst60Close: f60?.close ?? null,
+      actualFirst60ReturnPct: f60?.returnPct ?? null,
+      actualFirst60Direction,
+      first60Outcome,
+      brierFirst60,
+    });
+  }
+
+  const fullDayGradedCount = fullDayHits + fullDayMisses;
+  const first60GradedCount = first60Hits + first60Misses;
+
+  const scorecard: FiiDiiAnalysisScorecard = {
+    totalAnalyses: list.length,
+    fullDayGradedCount,
+    fullDayHits,
+    fullDayMisses,
+    fullDayHitRatePct:
+      fullDayGradedCount > 0 ? round2((fullDayHits / fullDayGradedCount) * 100) : null,
+    avgFullDayBrier:
+      fullDayBrierCount > 0 ? round2(fullDayBrierSum / fullDayBrierCount) : null,
+    first60GradedCount,
+    first60Hits,
+    first60Misses,
+    first60HitRatePct:
+      first60GradedCount > 0 ? round2((first60Hits / first60GradedCount) * 100) : null,
+    avgFirst60Brier:
+      first60BrierCount > 0 ? round2(first60BrierSum / first60BrierCount) : null,
+    rows: evalRows,
+  };
+
+  return {
+    status: 200,
+    success: true,
+    scorecard,
+    gateStatus,
+  };
 }
 
 

@@ -7,6 +7,7 @@ import { parseNaturalLanguageBacktestQuery, runDhanBatchBacktest } from './serve
 import {
   analyzeFiiDiiCollectiveTrend,
   analyzeFiiDiiDayWithSuperAi,
+  evaluateSavedSuperAiAnalyses,
   fetchFiiDiiPredictionByDate,
   fetchLatestFiiDiiPredictionWithDhan,
   getIstGateStatus,
@@ -3132,6 +3133,41 @@ Return ONLY a JSON array of objects with this schema:
         success: false,
         gateStatus: getIstGateStatus(),
         error: err?.message || 'Failed to generate Super AI FII/DII analysis.',
+      });
+    }
+  });
+
+  // API Route: Grade Saved Super AI Analyses Against Actual Full-Day & First 60-Min Moves
+  apiRouter.post('/fii-dii/evaluate-analyses', async (req, res) => {
+    try {
+      let { analyses, clientId, accessToken } = req.body || {};
+      const globalSettings = loadGlobalSettings();
+      if (!clientId && globalSettings.dhanCredentials?.clientId) {
+        clientId = globalSettings.dhanCredentials.clientId;
+      }
+      if (!accessToken && globalSettings.dhanCredentials?.accessToken) {
+        accessToken = globalSettings.dhanCredentials.accessToken;
+      }
+      if (!clientId && process.env.DHAN_CLIENT_ID) {
+        clientId = process.env.DHAN_CLIENT_ID;
+      }
+      if (!accessToken && process.env.DHAN_ACCESS_TOKEN) {
+        accessToken = process.env.DHAN_ACCESS_TOKEN;
+      }
+
+      const result = await evaluateSavedSuperAiAnalyses({
+        analyses: Array.isArray(analyses) ? analyses : [],
+        clientId: clientId ? String(clientId) : undefined,
+        accessToken: accessToken ? String(accessToken) : undefined,
+      });
+
+      const { status, ...payload } = result;
+      return res.status(status).json(payload);
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        gateStatus: getIstGateStatus(),
+        error: err?.message || 'Failed to evaluate saved Super AI analyses.',
       });
     }
   });

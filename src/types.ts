@@ -1041,6 +1041,10 @@ export interface FiiDiiDailyPrediction {
   fiiNetOptionsBias?: number | null;
   clientNetIndexFutures?: number | null;
   fiiVsClientFuturesSpread?: number | null;
+  fiiIndexPutLong?: number | null;
+  fiiIndexCallShort?: number | null;
+  proIndexCallShort?: number | null;
+  proIndexPutShort?: number | null;
   niftyClose: number | null;
   niftyPrevClose: number | null;
   niftyChange: number | null;
@@ -1104,6 +1108,10 @@ export interface FiiDiiBacktestRow {
   fiiNetOptionsBias?: number | null;
   clientNetIndexFutures?: number | null;
   fiiVsClientFuturesSpread?: number | null;
+  fiiIndexPutLong?: number | null;
+  fiiIndexCallShort?: number | null;
+  proIndexCallShort?: number | null;
+  proIndexPutShort?: number | null;
   niftyClose: number | null;
   niftyEma20?: number | null;
   niftyAboveEma20?: boolean | null;
@@ -1309,6 +1317,53 @@ export type FiiDiiSuperAiStance =
   | 'BEARISH'
   | 'STRONG BEARISH';
 
+export interface FiiDiiMacroCuePoint {
+  close: number | null;
+  changePct: number | null;
+}
+
+export interface FiiDiiMacroCues {
+  sp500?: FiiDiiMacroCuePoint | null;
+  nasdaqFutures?: FiiDiiMacroCuePoint | null;
+  usdInr?: FiiDiiMacroCuePoint | null;
+  dxy?: FiiDiiMacroCuePoint | null;
+  brentCrude?: FiiDiiMacroCuePoint | null;
+  us10yYield?: FiiDiiMacroCuePoint | null;
+  niftyPrevHigh?: number | null;
+  niftyPrevLow?: number | null;
+  niftyPrevOpen?: number | null;
+  niftyPrevRangePct?: number | null;
+}
+
+export interface FiiDiiRegimeAnalog {
+  date: string;
+  displayDate: string;
+  similarityScore: number;
+  fiiCash: number;
+  fiiIndexFutures: number;
+  fiiLongShortRatio: number | null;
+  nextDayReturnPct: number | null;
+  first60ReturnPct: number | null;
+  gapPct: number | null;
+}
+
+export interface FiiDiiRegimeBaseRate {
+  sampleSize: number;
+  totalEvaluatedDays: number;
+  matchedFactors: string[];
+  baseFullDayBullishPct: number;
+  baseFullDayBearishPct: number;
+  avgNextDayReturnPct: number | null;
+  first60SampleSize: number;
+  baseFirst60BullishPct: number | null;
+  baseFirst60BearishPct: number | null;
+  avgFirst60MovePct: number | null;
+  avgGapPct: number | null;
+  gapFadeRatePct: number | null;
+  first60DataSource: string;
+  analogs: FiiDiiRegimeAnalog[];
+}
+
 export interface FiiDiiSuperAiContextSnapshot {
   fiiCash: number;
   diiCash: number;
@@ -1321,6 +1376,10 @@ export interface FiiDiiSuperAiContextSnapshot {
   deltaLongShortRatio: number | null;
   fiiNetCallOi: number | null;
   fiiNetPutOi: number | null;
+  fiiIndexPutLong?: number | null;
+  fiiIndexCallShort?: number | null;
+  proIndexCallShort?: number | null;
+  proIndexPutShort?: number | null;
   fiiVsClientFuturesSpread: number | null;
   niftyClose: number | null;
   niftyChangePct: number | null;
@@ -1329,6 +1388,7 @@ export interface FiiDiiSuperAiContextSnapshot {
   indiaVixChangePct: number | null;
   sp500ChangePct: number | null;
   isExpiryDay: boolean;
+  expiryLabel?: string;
   rawVerdict: FiiDiiVerdict;
   filteredIntent: string;
   filteredBias: string;
@@ -1356,12 +1416,59 @@ export interface FiiDiiSuperAiAnalysis {
   riskWarnings: string[];
   keyLevelsAndPlan: string;
   contextSnapshot: FiiDiiSuperAiContextSnapshot;
+  macroCues?: FiiDiiMacroCues;
+  regimeBaseRate?: FiiDiiRegimeBaseRate;
+  adjustmentNotes?: string;
+  baseRateDeltaFullDay?: number | null;
+  baseRateDeltaFirst60?: number | null;
   analystLabel: string;
 }
 
 export interface FiiDiiSuperAiAnalysisResponse {
   success: boolean;
   analysis?: FiiDiiSuperAiAnalysis;
+  gateStatus?: FiiDiiIstGateStatus;
+  error?: string;
+}
+
+export interface FiiDiiAnalysisEvaluationRow {
+  date: string;
+  displayDate: string;
+  nextTradingDate: string | null;
+  predictedBullishPct: number;
+  predictedFirst60Move: 'BULLISH' | 'BEARISH' | 'VOLATILE_NEUTRAL';
+  predictedFirst60BullishPct: number;
+  actualNextDayReturnPct: number | null;
+  actualNextDayDirection: 'UP' | 'DOWN' | 'FLAT' | 'PENDING';
+  fullDayOutcome: 'HIT' | 'MISS' | 'FLAT' | 'PENDING';
+  brierFullDay: number | null;
+  actualGapPct: number | null;
+  actualFirst60Open: number | null;
+  actualFirst60Close: number | null;
+  actualFirst60ReturnPct: number | null;
+  actualFirst60Direction: 'UP' | 'DOWN' | 'CHOP' | 'PENDING';
+  first60Outcome: 'HIT' | 'MISS' | 'CHOP' | 'PENDING';
+  brierFirst60: number | null;
+}
+
+export interface FiiDiiAnalysisScorecard {
+  totalAnalyses: number;
+  fullDayGradedCount: number;
+  fullDayHits: number;
+  fullDayMisses: number;
+  fullDayHitRatePct: number | null;
+  avgFullDayBrier: number | null;
+  first60GradedCount: number;
+  first60Hits: number;
+  first60Misses: number;
+  first60HitRatePct: number | null;
+  avgFirst60Brier: number | null;
+  rows: FiiDiiAnalysisEvaluationRow[];
+}
+
+export interface FiiDiiEvaluateAnalysesResponse {
+  success: boolean;
+  scorecard?: FiiDiiAnalysisScorecard;
   gateStatus?: FiiDiiIstGateStatus;
   error?: string;
 }

@@ -30,12 +30,14 @@ import {
 } from 'lucide-react';
 import {
   DhanApiCredentials,
+  FiiDiiAnalysisScorecard,
   FiiDiiBacktestResponse,
   FiiDiiBacktestRow,
   FiiDiiChatMessage,
   FiiDiiChatResponse,
   FiiDiiCollectiveAnalysisResponse,
   FiiDiiDailyPrediction,
+  FiiDiiEvaluateAnalysesResponse,
   FiiDiiIstGateStatus,
   FiiDiiLatestResponse,
   FiiDiiSuperAiAnalysis,
@@ -167,6 +169,8 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
   const [isRunningSuperAi, setIsRunningSuperAi] = useState<boolean>(false);
   const [superAiError, setSuperAiError] = useState<string | null>(null);
   const [selectedAnalysisDate, setSelectedAnalysisDate] = useState<string>('');
+  const [analysisScorecard, setAnalysisScorecard] = useState<FiiDiiAnalysisScorecard | null>(null);
+  const [isEvaluatingScorecard, setIsEvaluatingScorecard] = useState<boolean>(false);
   const autoAttemptedDatesRef = React.useRef<Set<string>>(new Set());
 
   // Collective Date / Week Trend Analyzer state
@@ -243,6 +247,7 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
         } catch {
           // ignore storage quota errors
         }
+        void handleEvaluateScorecard(next);
         return next;
       });
     } catch (err: any) {
@@ -426,9 +431,47 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
   const activeAnalysisDate = selectedAnalysisDate || latestPrediction?.date || analysisDateOptions[0]?.date || '';
   const activeAnalysis = activeAnalysisDate ? superAiCache[activeAnalysisDate] || null : null;
 
+  const handleEvaluateScorecard = async (cacheOverride?: Record<string, FiiDiiSuperAiAnalysis>) => {
+    const sourceMap = cacheOverride || superAiCache;
+    const list = (Object.values(sourceMap) as FiiDiiSuperAiAnalysis[]).map((a) => ({
+      date: a.date,
+      displayDate: a.displayDate,
+      bullishPct: a.bullishPct,
+      first60MinMove: a.first60MinMove,
+      first60MinBullishPct: a.first60MinBullishPct,
+    }));
+    if (list.length === 0) {
+      setAnalysisScorecard(null);
+      return;
+    }
+    setIsEvaluatingScorecard(true);
+    try {
+      const res = await fetch('/api/fii-dii/evaluate-analyses', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          analyses: list,
+          clientId: credentials.clientId,
+          accessToken: credentials.accessToken,
+        }),
+      });
+      const data: FiiDiiEvaluateAnalysesResponse = await res.json();
+      if (res.ok && data.success && data.scorecard) {
+        setAnalysisScorecard(data.scorecard);
+      }
+    } catch {
+      // non-blocking scorecard check
+    } finally {
+      setIsEvaluatingScorecard(false);
+    }
+  };
+
   // Automatically trigger Super AI once when entering the Analysis tab for an unanalyzed session
   useEffect(() => {
     if (activeSubTab !== 'analysis') return;
+    if (savedAnalysesList.length > 0 && !analysisScorecard && !isEvaluatingScorecard) {
+      void handleEvaluateScorecard();
+    }
     if (isRunningSuperAi) return;
     if (!activeAnalysisDate) return;
     if (superAiCache[activeAnalysisDate]) return;
@@ -2882,6 +2925,30 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
                   <p className="text-xs leading-relaxed text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-3">
                     {activeAnalysis.executiveSummary}
                   </p>
+
+                  {activeAnalysis.regimeBaseRate && (
+                    <div className="bg-indigo-50/70 border border-indigo-200 rounded-lg p-3 space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <span className="font-bold text-indigo-900">
+                          180-Day Regime Base Rate ({activeAnalysis.regimeBaseRate.sampleSize} analogs)
+                        </span>
+                        <span className="font-mono font-bold tabular-nums text-indigo-800">
+                          Base {activeAnalysis.regimeBaseRate.baseFullDayBullishPct}%B / {activeAnalysis.regimeBaseRate.baseFullDayBearishPct}%S
+                          {activeAnalysis.baseRateDeltaFullDay !== null && activeAnalysis.baseRateDeltaFullDay !== undefined && (
+                            <span className="ml-1.5 text-[10px] text-slate-600">
+                              (AI adj {activeAnalysis.baseRateDeltaFullDay >= 0 ? '+' : ''}
+                              {activeAnalysis.baseRateDeltaFullDay} pts)
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                      {activeAnalysis.adjustmentNotes && (
+                        <p className="text-[11px] leading-relaxed text-slate-700">
+                          {activeAnalysis.adjustmentNotes}
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Right Card: First 60 Minutes (09:15 - 10:15 AM IST) Initial Move */}
@@ -2963,6 +3030,35 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
                       {activeAnalysis.first60MinPlaybook}
                     </p>
                   </div>
+
+                  {activeAnalysis.regimeBaseRate && (
+                    <div className="grid grid-cols-3 gap-2 text-[11px] pt-1">
+                      <div className="bg-slate-50 border border-slate-200 rounded-lg p-2">
+                        <p className="text-[10px] text-slate-500 font-semibold">60m Base Rate</p>
+                        <p className="font-mono font-bold tabular-nums text-slate-900 mt-0.5">
+                          {activeAnalysis.regimeBaseRate.baseFirst60BullishPct !== null
+                            ? `${activeAnalysis.regimeBaseRate.baseFirst60BullishPct}%B / ${activeAnalysis.regimeBaseRate.baseFirst60BearishPct}%S`
+                            : 'N/A'}
+                        </p>
+                      </div>
+                      <div className="bg-slate-50 border border-slate-200 rounded-lg p-2">
+                        <p className="text-[10px] text-slate-500 font-semibold">Avg Opening Gap</p>
+                        <p className="font-mono font-bold tabular-nums text-slate-900 mt-0.5">
+                          {activeAnalysis.regimeBaseRate.avgGapPct !== null
+                            ? `${activeAnalysis.regimeBaseRate.avgGapPct >= 0 ? '+' : ''}${activeAnalysis.regimeBaseRate.avgGapPct}%`
+                            : '—'}
+                        </p>
+                      </div>
+                      <div className="bg-slate-50 border border-slate-200 rounded-lg p-2">
+                        <p className="text-[10px] text-slate-500 font-semibold">Gap-Fade Rate</p>
+                        <p className={`font-mono font-bold tabular-nums mt-0.5 ${(activeAnalysis.regimeBaseRate.gapFadeRatePct ?? 0) >= 55 ? 'text-amber-700' : 'text-slate-900'}`}>
+                          {activeAnalysis.regimeBaseRate.gapFadeRatePct !== null
+                            ? `${activeAnalysis.regimeBaseRate.gapFadeRatePct}%`
+                            : '—'}
+                        </p>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -2973,11 +3069,21 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
                     Session Data Snapshot Reviewed by Super AI
                   </h4>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {activeAnalysis.contextSnapshot.isExpiryDay && (
+                    {activeAnalysis.contextSnapshot.expiryLabel ? (
+                      <span
+                        className={`px-2 py-0.5 rounded border text-[10px] font-bold ${
+                          activeAnalysis.contextSnapshot.isExpiryDay
+                            ? 'bg-amber-100 text-amber-900 border-amber-200'
+                            : 'bg-slate-50 text-slate-600 border-slate-200'
+                        }`}
+                      >
+                        {activeAnalysis.contextSnapshot.expiryLabel}
+                      </span>
+                    ) : activeAnalysis.contextSnapshot.isExpiryDay ? (
                       <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold">
                         Expiry Day
                       </span>
-                    )}
+                    ) : null}
                     <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-semibold">
                       Hedging Intent: {activeAnalysis.contextSnapshot.filteredIntent}
                     </span>
@@ -3144,6 +3250,270 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
                   {activeAnalysis.keyLevelsAndPlan}
                 </p>
               </div>
+
+              {/* Overnight Macro Cues & Gross Participant OI */}
+              {activeAnalysis.macroCues && (
+                <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-3">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                    Overnight Macro Cues &amp; Gross FII / PRO Options OI
+                  </h4>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 text-xs">
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                      <p className="text-[10px] text-slate-500 font-semibold">Nasdaq Fut</p>
+                      <p className={`font-mono font-bold tabular-nums mt-0.5 ${(activeAnalysis.macroCues.nasdaqFutures?.changePct ?? 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                        {activeAnalysis.macroCues.nasdaqFutures?.changePct !== null && activeAnalysis.macroCues.nasdaqFutures?.changePct !== undefined
+                          ? `${activeAnalysis.macroCues.nasdaqFutures.changePct >= 0 ? '+' : ''}${activeAnalysis.macroCues.nasdaqFutures.changePct}%`
+                          : '—'}
+                      </p>
+                    </div>
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                      <p className="text-[10px] text-slate-500 font-semibold">S&amp;P 500</p>
+                      <p className={`font-mono font-bold tabular-nums mt-0.5 ${(activeAnalysis.macroCues.sp500?.changePct ?? 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                        {activeAnalysis.macroCues.sp500?.changePct !== null && activeAnalysis.macroCues.sp500?.changePct !== undefined
+                          ? `${activeAnalysis.macroCues.sp500.changePct >= 0 ? '+' : ''}${activeAnalysis.macroCues.sp500.changePct}%`
+                          : '—'}
+                      </p>
+                    </div>
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                      <p className="text-[10px] text-slate-500 font-semibold">USD / INR</p>
+                      <p className="font-mono font-bold tabular-nums text-slate-900 mt-0.5">
+                        {activeAnalysis.macroCues.usdInr?.close !== null && activeAnalysis.macroCues.usdInr?.close !== undefined
+                          ? activeAnalysis.macroCues.usdInr.close.toFixed(2)
+                          : '—'}
+                      </p>
+                    </div>
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                      <p className="text-[10px] text-slate-500 font-semibold">DXY</p>
+                      <p className="font-mono font-bold tabular-nums text-slate-900 mt-0.5">
+                        {activeAnalysis.macroCues.dxy?.close !== null && activeAnalysis.macroCues.dxy?.close !== undefined
+                          ? activeAnalysis.macroCues.dxy.close.toFixed(2)
+                          : '—'}
+                      </p>
+                    </div>
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                      <p className="text-[10px] text-slate-500 font-semibold">Brent Crude</p>
+                      <p className="font-mono font-bold tabular-nums text-slate-900 mt-0.5">
+                        {activeAnalysis.macroCues.brentCrude?.close !== null && activeAnalysis.macroCues.brentCrude?.close !== undefined
+                          ? `$${activeAnalysis.macroCues.brentCrude.close.toFixed(1)}`
+                          : '—'}
+                      </p>
+                    </div>
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                      <p className="text-[10px] text-slate-500 font-semibold">US 10Y Yield</p>
+                      <p className="font-mono font-bold tabular-nums text-slate-900 mt-0.5">
+                        {activeAnalysis.macroCues.us10yYield?.close !== null && activeAnalysis.macroCues.us10yYield?.close !== undefined
+                          ? `${activeAnalysis.macroCues.us10yYield.close.toFixed(2)}%`
+                          : '—'}
+                      </p>
+                    </div>
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                      <p className="text-[10px] text-slate-500 font-semibold">FII Put L / Call S</p>
+                      <p className="font-mono font-bold tabular-nums text-slate-900 mt-0.5 text-[11px]">
+                        {activeAnalysis.contextSnapshot.fiiIndexPutLong !== null && activeAnalysis.contextSnapshot.fiiIndexPutLong !== undefined
+                          ? `${Math.round(activeAnalysis.contextSnapshot.fiiIndexPutLong / 1000)}k`
+                          : '—'}{' '}
+                        /{' '}
+                        {activeAnalysis.contextSnapshot.fiiIndexCallShort !== null && activeAnalysis.contextSnapshot.fiiIndexCallShort !== undefined
+                          ? `${Math.round(activeAnalysis.contextSnapshot.fiiIndexCallShort / 1000)}k`
+                          : '—'}
+                      </p>
+                    </div>
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                      <p className="text-[10px] text-slate-500 font-semibold">PRO Call S / Put S</p>
+                      <p className="font-mono font-bold tabular-nums text-slate-900 mt-0.5 text-[11px]">
+                        {activeAnalysis.contextSnapshot.proIndexCallShort !== null && activeAnalysis.contextSnapshot.proIndexCallShort !== undefined
+                          ? `${Math.round(activeAnalysis.contextSnapshot.proIndexCallShort / 1000)}k`
+                          : '—'}{' '}
+                        /{' '}
+                        {activeAnalysis.contextSnapshot.proIndexPutShort !== null && activeAnalysis.contextSnapshot.proIndexPutShort !== undefined
+                          ? `${Math.round(activeAnalysis.contextSnapshot.proIndexPutShort / 1000)}k`
+                          : '—'}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Closest 180-Day Historical Analogs */}
+              {activeAnalysis.regimeBaseRate && activeAnalysis.regimeBaseRate.analogs.length > 0 && (
+                <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                      Closest Historical Regime Analogs (180-Day Window)
+                    </h4>
+                    <span className="text-[10px] font-medium text-slate-500">
+                      60m Source: {activeAnalysis.regimeBaseRate.first60DataSource}
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 text-slate-500 text-[10px] uppercase tracking-wider">
+                          <th className="py-2 px-2 text-left">Session</th>
+                          <th className="py-2 px-2 text-right">Match</th>
+                          <th className="py-2 px-2 text-right">FII Cash</th>
+                          <th className="py-2 px-2 text-right">FII Idx Fut</th>
+                          <th className="py-2 px-2 text-right">L/S</th>
+                          <th className="py-2 px-2 text-right">Open Gap</th>
+                          <th className="py-2 px-2 text-right">First 60m</th>
+                          <th className="py-2 px-2 text-right">Next Day</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
+                        {activeAnalysis.regimeBaseRate.analogs.map((a) => (
+                          <tr key={a.date} className="hover:bg-slate-50">
+                            <td className="py-2 px-2 font-sans font-medium text-slate-800">{a.displayDate}</td>
+                            <td className="py-2 px-2 text-right text-indigo-700 font-bold">{a.similarityScore}%</td>
+                            <td className={`py-2 px-2 text-right ${a.fiiCash >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                              {formatCrores(a.fiiCash)}
+                            </td>
+                            <td className={`py-2 px-2 text-right ${a.fiiIndexFutures >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                              {formatCrores(a.fiiIndexFutures)}
+                            </td>
+                            <td className="py-2 px-2 text-right text-slate-700">
+                              {a.fiiLongShortRatio !== null ? a.fiiLongShortRatio.toFixed(2) : '—'}
+                            </td>
+                            <td className={`py-2 px-2 text-right ${(a.gapPct ?? 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                              {a.gapPct !== null ? `${a.gapPct >= 0 ? '+' : ''}${a.gapPct}%` : '—'}
+                            </td>
+                            <td className={`py-2 px-2 text-right ${(a.first60ReturnPct ?? 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                              {a.first60ReturnPct !== null ? `${a.first60ReturnPct >= 0 ? '+' : ''}${a.first60ReturnPct}%` : '—'}
+                            </td>
+                            <td className={`py-2 px-2 text-right font-bold ${(a.nextDayReturnPct ?? 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                              {a.nextDayReturnPct !== null ? `${a.nextDayReturnPct >= 0 ? '+' : ''}${a.nextDayReturnPct}%` : '—'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Live Prediction Accuracy Scorecard */}
+          {savedAnalysesList.length > 0 && (
+            <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900">
+                    Prediction Accuracy Scorecard (Live Calibration)
+                  </h4>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Grades your saved Super AI forecasts against actual next-day NIFTY closes and actual 09:15–10:15 AM IST candles.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={isEvaluatingScorecard}
+                  onClick={() => void handleEvaluateScorecard()}
+                  className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isEvaluatingScorecard ? 'animate-spin' : ''}`} />
+                  <span>{isEvaluatingScorecard ? 'Grading...' : 'Refresh Scorecard'}</span>
+                </button>
+              </div>
+
+              {analysisScorecard && (
+                <>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+                      <p className="text-[10px] font-semibold uppercase text-slate-500">Full-Day Hit Rate</p>
+                      <p className="text-2xl font-extrabold font-mono tabular-nums text-slate-900 mt-0.5">
+                        {analysisScorecard.fullDayHitRatePct !== null ? `${analysisScorecard.fullDayHitRatePct}%` : '—'}
+                      </p>
+                      <p className="text-[10px] text-slate-500 mt-0.5">
+                        {analysisScorecard.fullDayHits}W / {analysisScorecard.fullDayMisses}L ({analysisScorecard.fullDayGradedCount} graded)
+                      </p>
+                    </div>
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+                      <p className="text-[10px] font-semibold uppercase text-slate-500">First 60m Hit Rate</p>
+                      <p className="text-2xl font-extrabold font-mono tabular-nums text-indigo-700 mt-0.5">
+                        {analysisScorecard.first60HitRatePct !== null ? `${analysisScorecard.first60HitRatePct}%` : '—'}
+                      </p>
+                      <p className="text-[10px] text-slate-500 mt-0.5">
+                        {analysisScorecard.first60Hits}W / {analysisScorecard.first60Misses}L ({analysisScorecard.first60GradedCount} graded)
+                      </p>
+                    </div>
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+                      <p className="text-[10px] font-semibold uppercase text-slate-500">Full-Day Brier</p>
+                      <p className="text-2xl font-extrabold font-mono tabular-nums text-slate-900 mt-0.5">
+                        {analysisScorecard.avgFullDayBrier !== null ? analysisScorecard.avgFullDayBrier.toFixed(2) : '—'}
+                      </p>
+                      <p className="text-[10px] text-slate-500 mt-0.5">Lower is better (&lt;0.25 beats coin)</p>
+                    </div>
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+                      <p className="text-[10px] font-semibold uppercase text-slate-500">First 60m Brier</p>
+                      <p className="text-2xl font-extrabold font-mono tabular-nums text-slate-900 mt-0.5">
+                        {analysisScorecard.avgFirst60Brier !== null ? analysisScorecard.avgFirst60Brier.toFixed(2) : '—'}
+                      </p>
+                      <p className="text-[10px] text-slate-500 mt-0.5">Lower is better (&lt;0.25 beats coin)</p>
+                    </div>
+                  </div>
+
+                  {analysisScorecard.rows.length > 0 && (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-slate-500 text-[10px] uppercase tracking-wider">
+                            <th className="py-2 px-2 text-left">Forecast Date</th>
+                            <th className="py-2 px-2 text-right">Pred Day</th>
+                            <th className="py-2 px-2 text-right">Actual Day</th>
+                            <th className="py-2 px-2 text-center">Day Result</th>
+                            <th className="py-2 px-2 text-right">Pred 60m</th>
+                            <th className="py-2 px-2 text-right">Actual 60m</th>
+                            <th className="py-2 px-2 text-center">60m Result</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
+                          {analysisScorecard.rows.map((r) => (
+                            <tr key={r.date} className="hover:bg-slate-50">
+                              <td className="py-2 px-2 font-sans font-medium text-slate-800">{r.displayDate}</td>
+                              <td className="py-2 px-2 text-right text-slate-700">{r.predictedBullishPct}%B</td>
+                              <td className={`py-2 px-2 text-right font-semibold ${(r.actualNextDayReturnPct ?? 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                                {r.actualNextDayReturnPct !== null ? `${r.actualNextDayReturnPct >= 0 ? '+' : ''}${r.actualNextDayReturnPct}%` : 'Pending'}
+                              </td>
+                              <td className="py-2 px-2 text-center font-sans">
+                                <span
+                                  className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                    r.fullDayOutcome === 'HIT'
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : r.fullDayOutcome === 'MISS'
+                                        ? 'bg-rose-100 text-rose-800'
+                                        : 'bg-slate-100 text-slate-600'
+                                  }`}
+                                >
+                                  {r.fullDayOutcome}
+                                </span>
+                              </td>
+                              <td className="py-2 px-2 text-right text-slate-700">
+                                {r.predictedFirst60BullishPct}%B
+                              </td>
+                              <td className={`py-2 px-2 text-right font-semibold ${(r.actualFirst60ReturnPct ?? 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                                {r.actualFirst60ReturnPct !== null ? `${r.actualFirst60ReturnPct >= 0 ? '+' : ''}${r.actualFirst60ReturnPct}%` : 'Pending'}
+                              </td>
+                              <td className="py-2 px-2 text-center font-sans">
+                                <span
+                                  className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                    r.first60Outcome === 'HIT'
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : r.first60Outcome === 'MISS'
+                                        ? 'bg-rose-100 text-rose-800'
+                                        : 'bg-slate-100 text-slate-600'
+                                  }`}
+                                >
+                                  {r.first60Outcome}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           )}
         </div>
