@@ -2159,6 +2159,8 @@ export default function App() {
             credentials={credentials}
             onSelectStockDetail={(s) => setSelectedDetailStock(s)}
             onOpenPositionSizer={(s) => handleOpenPositionSizer(s)}
+            onOpenSettings={() => setIsSettingsOpen(true)}
+            onDateChange={handleDateChange}
           />
         ) : activeDashboardTab === 'rsi_50_crossover' ? (
           /* RSI 50 / EMA 50 15-Minute Crossover Scanner */
