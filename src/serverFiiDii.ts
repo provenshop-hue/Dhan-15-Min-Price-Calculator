@@ -3760,8 +3760,82 @@ export async function analyzeFiiDiiDayWithSuperAi(params: {
     };
   }
 
-  // Load 180-day rows, macro confluence cues, exact gross OI (if missing on cached daily), and 60m opening-hour bars in parallel
-  const [rows180, confluenceSeries, first60Res, freshTargetOi] = await Promise.all([
+function getNextTradingWeekdayIso(isoDate: string): string {
+  const dt = new Date(`${isoDate}T00:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return isoDate;
+  do {
+    dt.setUTCDate(dt.getUTCDate() + 1);
+  } while (dt.getUTCDay() === 0 || dt.getUTCDay() === 6);
+  return dt.toISOString().split('T')[0];
+}
+
+async function fetchIndianMarketNewsForSession(params: {
+  apiKey: string;
+  sessionDate: string;
+  sessionDisplayDate: string;
+  targetNextDate: string;
+}): Promise<{ summary: string; sources: Array<{ title?: string; url: string }> }> {
+  const targetDisplay = formatDisplayDate(params.targetNextDate);
+  try {
+    const ai = new GoogleGenAI({
+      apiKey: params.apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+    const interaction = await (ai as any).interactions.create({
+      model: 'gemini-helium',
+      input: `Search for key Indian stock market (NSE/BSE NIFTY 50, Bank Nifty) PRE-MARKET and OVERNIGHT news catalysts relevant to the opening session on ${targetDisplay} (${params.targetNextDate}), published after market close on ${params.sessionDisplayDate} (${params.sessionDate}) or before 9:15 AM IST on ${targetDisplay}.
+
+Cover only factual catalysts affecting the opening gap and first 60 minutes (09:15-10:15 AM IST):
+1. GIFT Nifty / pre-open sentiment or gap expectation
+2. RBI, SEBI, Ministry of Finance, Budget, macro prints (CPI, GDP, IIP, PMI), or domestic policy news
+3. Major Nifty 50 heavyweight earnings, block deals, order wins, or corporate surprises (e.g., Reliance, HDFC Bank, ICICI Bank, Infosys, TCS, ITC, SBI)
+4. Major India-specific geopolitical, tariff, crude, or rupee (USD/INR) headlines
+
+Rules:
+- Summarize in 3 to 5 concise bullet points (plain text, no markdown tables).
+- Do NOT report the final closing price or intraday outcome of ${targetDisplay}. Focus ONLY on news catalysts known heading into the 9:15 AM IST open.
+- If no specific pre-market news exists for ${targetDisplay}, briefly state that.`,
+      tools: [{ type: 'google_search' }],
+      store: false,
+    });
+
+    const summary = String(interaction?.output_text ?? '').trim();
+    const seenUrls = new Set<string>();
+    const sources: Array<{ title?: string; url: string }> = [];
+    for (const step of interaction?.steps ?? []) {
+      if (step?.type === 'model_output') {
+        for (const block of step?.content ?? []) {
+          if (block?.type === 'text') {
+            for (const ann of block?.annotations ?? []) {
+              if (ann?.type === 'url_citation' && typeof ann?.url === 'string' && !seenUrls.has(ann.url)) {
+                seenUrls.add(ann.url);
+                sources.push({
+                  url: ann.url,
+                  title: typeof ann?.title === 'string' && ann.title.trim() ? ann.title.trim() : undefined,
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+
+    return {
+      summary: summary || `No specific Indian market news catalysts found heading into ${targetDisplay}.`,
+      sources: sources.slice(0, 6),
+    };
+  } catch {
+    return {
+      summary: '',
+      sources: [],
+    };
+  }
+}
+
+  const nextTradingDateIso = getNextTradingWeekdayIso(targetDaily.date);
+
+  // Load 180-day rows, macro confluence cues, exact gross OI, 60m opening-hour bars, and live Indian market news in parallel
+  const [rows180, confluenceSeries, first60Res, freshTargetOi, indianNewsRes] = await Promise.all([
     getCached180DayRows({
       clientId: params.clientId,
       accessToken: params.accessToken,
@@ -3775,6 +3849,12 @@ export async function analyzeFiiDiiDayWithSuperAi(params: {
     targetDaily.fiiIndexPutLong === undefined || targetDaily.proIndexCallShort === undefined
       ? fetchNseParticipantOiForDate(targetDaily.date).catch(() => null)
       : Promise.resolve(null),
+    fetchIndianMarketNewsForSession({
+      apiKey,
+      sessionDate: targetDaily.date,
+      sessionDisplayDate: targetDaily.displayDate,
+      targetNextDate: nextTradingDateIso,
+    }),
   ]);
 
   const effectiveRows = rows180.length > 0 ? rows180 : trailingRows;
@@ -3929,10 +4009,18 @@ CRITICAL CALIBRATION RULES (DO NOT IGNORE):
 - You are given the ACTUAL 180-day empirical base rates from matched historical regime analogs. Treat those base rates as your statistical anchor!
 - Do NOT make extreme uncalibrated calls like 85/15 unless the evidence is overwhelming. Normally adjust AT MOST ±15 percentage points from the empirical base rate, and justify every adjustment in adjustmentNotes using concrete macro, Pro/FII gross OI, hedging, or price-action catalysts.
 - Distinguish gross FII Put Long / Call Short and Pro desk Call/Put writing from headline net futures.
-- For the first 60 minutes (09:15-10:15 AM IST), weigh overnight macro drivers (Nasdaq futures, S&P 500, USD/INR, DXY, Brent crude, US 10Y yield), gap-fade rate from historical analogs, previous-day High/Low range, and India VIX. When signals conflict or gap-fade rate is >= 55%, favor VOLATILE_NEUTRAL and moderate percentages (45-55%).
-- Never invent unprovided prices or option strikes. Cite exact numbers in every field.`;
+- For the first 60 minutes (09:15-10:15 AM IST), prioritize INDIAN MARKET NEWS CATALYSTS (GIFT Nifty, RBI/SEBI/policy headlines, Nifty 50 heavyweight earnings/news, domestic macro prints) alongside overnight macro drivers (Nasdaq futures, S&P 500, USD/INR, DXY, Brent crude, US 10Y yield), gap-fade rate from historical analogs, previous-day High/Low range, and India VIX. When news and flows conflict or gap-fade rate is >= 55%, favor VOLATILE_NEUTRAL and moderate percentages (45-55%).
+- Never invent unprovided prices or option strikes. Cite exact numbers and domestic headlines in every field.`;
 
-  const inputPrompt = `Analyze ${targetDaily.displayDate} (${targetDaily.date}) and produce a CALIBRATED forecast for the NEXT trading session:
+  const indianNewsPromptSection = indianNewsRes.summary
+    ? `=== INDIAN MARKET PRE-OPEN & DOMESTIC NEWS CATALYSTS (FOR ${formatDisplayDate(nextTradingDateIso)}) ===
+${indianNewsRes.summary}`
+    : `=== INDIAN MARKET PRE-OPEN & DOMESTIC NEWS CATALYSTS ===
+- No live domestic news headlines retrieved for this session; rely on institutional flows, OI, and macro cues.`;
+
+  const inputPrompt = `Analyze ${targetDaily.displayDate} (${targetDaily.date}) and produce a CALIBRATED forecast for the NEXT trading session (${formatDisplayDate(nextTradingDateIso)}):
+
+${indianNewsPromptSection}
 
 === 180-DAY EMPIRICAL REGIME BASE RATE (YOUR STATISTICAL ANCHOR) ===
 - Matched Analog Count: ${regimeBaseRate.sampleSize} closest sessions out of ${regimeBaseRate.totalEvaluatedDays} settled prior days
@@ -4138,7 +4226,10 @@ Return the structured JSON forecast matching the required schema.`;
         regimeBaseRate.baseFirst60BullishPct !== null
           ? calibratedFirst60Bull - regimeBaseRate.baseFirst60BullishPct
           : null,
-      analystLabel: 'Super AI Desk Analyst (Calibrated)',
+      indianNewsTargetDate: nextTradingDateIso,
+      indianNewsSummary: indianNewsRes.summary || undefined,
+      indianNewsSources: indianNewsRes.sources.length > 0 ? indianNewsRes.sources : undefined,
+      analystLabel: 'Super AI Desk Analyst (Calibrated + India News)',
     };
 
     return {

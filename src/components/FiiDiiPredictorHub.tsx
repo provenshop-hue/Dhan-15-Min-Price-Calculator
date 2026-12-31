@@ -44,6 +44,7 @@ import {
   FiiDiiSuperAiAnalysisResponse,
   FiiDiiVerdict,
 } from '../types';
+import { exportFiiDiiDayAnalysisPdf } from '../utils/fiiDiiAnalysisPdf';
 
 interface FiiDiiPredictorHubProps {
   credentials: DhanApiCredentials;
@@ -2760,6 +2761,25 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
                         : 'Run Super AI Analysis'}
                   </span>
                 </button>
+
+                <button
+                  type="button"
+                  disabled={!activeAnalysis}
+                  onClick={() => {
+                    if (!activeAnalysis) return;
+                    const evalRow = analysisScorecard?.rows.find((r) => r.date === activeAnalysis.date) || null;
+                    exportFiiDiiDayAnalysisPdf(activeAnalysis, evalRow);
+                  }}
+                  className={`flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                    activeAnalysis
+                      ? 'bg-slate-900 hover:bg-slate-800 text-white border-slate-900 cursor-pointer shadow-xs'
+                      : 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                  }`}
+                  title={activeAnalysis ? `Export ${activeAnalysis.displayDate} analysis as PDF` : 'Run analysis first to export PDF'}
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Export PDF</span>
+                </button>
               </div>
             </div>
 
@@ -2771,38 +2791,58 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
                   const leansBull = item.bullishPct > item.bearishPct;
                   const leansBear = item.bearishPct > item.bullishPct;
                   return (
-                    <button
+                    <div
                       key={item.date}
-                      type="button"
-                      onClick={() => {
-                        setSelectedAnalysisDate(item.date);
-                        setSuperAiError(null);
-                      }}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer tabular-nums ${
+                      className={`inline-flex items-center rounded-md text-[11px] font-semibold border transition-colors tabular-nums overflow-hidden ${
                         isActive
                           ? 'bg-slate-900 text-white border-slate-900'
                           : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                       }`}
                     >
-                      <span>{item.displayDate}</span>
-                      <span
-                        className={`ml-1.5 ${
-                          isActive
-                            ? leansBull
-                              ? 'text-emerald-300'
-                              : leansBear
-                                ? 'text-rose-300'
-                                : 'text-slate-300'
-                            : leansBull
-                              ? 'text-emerald-700'
-                              : leansBear
-                                ? 'text-rose-700'
-                                : 'text-slate-500'
-                        }`}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedAnalysisDate(item.date);
+                          setSuperAiError(null);
+                        }}
+                        className="px-2.5 py-1 cursor-pointer"
                       >
-                        {item.bullishPct}%B / {item.bearishPct}%S
-                      </span>
-                    </button>
+                        <span>{item.displayDate}</span>
+                        <span
+                          className={`ml-1.5 ${
+                            isActive
+                              ? leansBull
+                                ? 'text-emerald-300'
+                                : leansBear
+                                  ? 'text-rose-300'
+                                  : 'text-slate-300'
+                              : leansBull
+                                ? 'text-emerald-700'
+                                : leansBear
+                                  ? 'text-rose-700'
+                                  : 'text-slate-500'
+                          }`}
+                        >
+                          {item.bullishPct}%B / {item.bearishPct}%S
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const evalRow = analysisScorecard?.rows.find((r) => r.date === item.date) || null;
+                          exportFiiDiiDayAnalysisPdf(item, evalRow);
+                        }}
+                        className={`px-1.5 py-1 border-l cursor-pointer transition-colors ${
+                          isActive
+                            ? 'border-slate-700 text-slate-300 hover:text-white hover:bg-slate-800'
+                            : 'border-slate-200 text-slate-400 hover:text-indigo-700 hover:bg-indigo-50'
+                        }`}
+                        title={`Download PDF report for ${item.displayDate}`}
+                        aria-label={`Download PDF report for ${item.displayDate}`}
+                      >
+                        <Download className="w-3 h-3" />
+                      </button>
+                    </div>
                   );
                 })}
                 <button
@@ -3171,6 +3211,44 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
                 </div>
               </div>
 
+              {/* Indian Market Pre-Open & Domestic News Catalysts */}
+              {activeAnalysis.indianNewsSummary && (
+                <div className="bg-white border border-indigo-200 rounded-xl p-4 shadow-xs space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-indigo-800 flex items-center space-x-1.5">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>
+                        Indian Market Pre-Open &amp; Domestic News Catalysts
+                        {activeAnalysis.indianNewsTargetDate ? ` (For ${activeAnalysis.indianNewsTargetDate} Open)` : ''}
+                      </span>
+                    </h4>
+                    <span className="text-[10px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded">
+                      Factored into First 60m Move
+                    </span>
+                  </div>
+                  <p className="text-xs leading-relaxed text-slate-700 whitespace-pre-line">
+                    {activeAnalysis.indianNewsSummary}
+                  </p>
+                  {activeAnalysis.indianNewsSources && activeAnalysis.indianNewsSources.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+                      <span className="text-[10px] font-semibold text-slate-500 mr-1">Sources:</span>
+                      {activeAnalysis.indianNewsSources.map((src, idx) => (
+                        <a
+                          key={idx}
+                          href={src.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[10px] font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2 py-0.5 rounded transition-colors max-w-[220px] truncate"
+                          title={src.title || src.url}
+                        >
+                          {src.title || src.url.replace(/^https?:\/\/(www\.)?/, '').split('/')[0]}
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* 3-Column Drivers & Risks */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div className="bg-white border border-emerald-200 rounded-xl p-4 shadow-xs space-y-2.5">
@@ -3464,6 +3542,7 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
                             <th className="py-2 px-2 text-right">Pred 60m</th>
                             <th className="py-2 px-2 text-right">Actual 60m</th>
                             <th className="py-2 px-2 text-center">60m Result</th>
+                            <th className="py-2 px-2 text-center">PDF</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
@@ -3505,6 +3584,21 @@ export const FiiDiiPredictorHub: React.FC<FiiDiiPredictorHubProps> = ({
                                 >
                                   {r.first60Outcome}
                                 </span>
+                              </td>
+                              <td className="py-2 px-2 text-center font-sans">
+                                {superAiCache[r.date] ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => exportFiiDiiDayAnalysisPdf(superAiCache[r.date], r)}
+                                    className="inline-flex items-center space-x-1 px-2 py-0.5 rounded border border-slate-300 bg-white hover:bg-indigo-50 hover:border-indigo-300 text-slate-700 hover:text-indigo-700 text-[10px] font-bold cursor-pointer"
+                                    title={`Export PDF report for ${r.displayDate}`}
+                                  >
+                                    <Download className="w-3 h-3" />
+                                    <span>PDF</span>
+                                  </button>
+                                ) : (
+                                  <span className="text-slate-300">—</span>
+                                )}
                               </td>
                             </tr>
                           ))}

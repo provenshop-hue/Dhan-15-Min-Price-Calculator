@@ -1421,6 +1421,9 @@ export interface FiiDiiSuperAiAnalysis {
   adjustmentNotes?: string;
   baseRateDeltaFullDay?: number | null;
   baseRateDeltaFirst60?: number | null;
+  indianNewsTargetDate?: string;
+  indianNewsSummary?: string;
+  indianNewsSources?: Array<{ title?: string; url: string }>;
   analystLabel: string;
 }
 
