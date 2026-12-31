@@ -1493,13 +1493,12 @@ export type DashboardTab =
   | 'cpr_scanner'
   | 'super_trend_color_change'
   | 'heikin_ashi'
-  | 'pdh_pdl'
-  | 'killswitch'
   | 'ai_backtester'
   | 'fii_dii_prediction'
   | 'bullish_stocks'
   | 'eleven_fifteen'
-  | 'rsi_50_crossover';
+  | 'rsi_50_crossover'
+  | 'liquidity_grab';
 
 
 

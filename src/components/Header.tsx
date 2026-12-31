@@ -1,5 +1,5 @@
 import React from 'react';
-import { Key, Calculator, Download, Upload, RefreshCw, ShieldCheck, Calendar, Lock, Clock, PauseCircle, Zap, Moon, Target, Compass, Flame, Star, Sparkles, TrendingUp, Activity } from 'lucide-react';
+import { Key, Calculator, Download, Upload, RefreshCw, ShieldCheck, Calendar, Lock, Clock, PauseCircle, Zap, Moon, Target, Compass, Flame, Star, Sparkles, TrendingUp, Activity, Waves } from 'lucide-react';
 import { DhanApiCredentials } from '../types';
 import { getCurrentIstClock } from '../utils/superOrbBreak';
 
@@ -18,8 +18,8 @@ interface HeaderProps {
   onFetchAll: () => void;
   onDateChange: (newDate: string) => void;
   onLock?: () => void;
-  activeDashboardTab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'heikin_ashi' | 'pdh_pdl' | 'killswitch' | 'ai_backtester' | 'fii_dii_prediction' | 'bullish_stocks' | 'eleven_fifteen' | 'rsi_50_crossover';
-  onChangeDashboardTab: (tab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'heikin_ashi' | 'pdh_pdl' | 'killswitch' | 'ai_backtester' | 'fii_dii_prediction' | 'bullish_stocks' | 'eleven_fifteen' | 'rsi_50_crossover') => void;
+  activeDashboardTab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'heikin_ashi' | 'ai_backtester' | 'fii_dii_prediction' | 'bullish_stocks' | 'eleven_fifteen' | 'rsi_50_crossover' | 'liquidity_grab';
+  onChangeDashboardTab: (tab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'heikin_ashi' | 'ai_backtester' | 'fii_dii_prediction' | 'bullish_stocks' | 'eleven_fifteen' | 'rsi_50_crossover' | 'liquidity_grab') => void;
   // Auto-Fetch Props
   isAutoFetchEnabled?: boolean;
   onToggleAutoFetch?: () => void;
@@ -426,23 +426,15 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
 
             <button
-              onClick={() => onChangeDashboardTab('pdh_pdl')}
-              className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                activeDashboardTab === 'pdh_pdl' ? 'bg-slate-900 text-white shadow-xs ring-2 ring-slate-400' : 'text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              <span>🛡️ PDH & PDL</span>
-            </button>
-
-
-
-            <button
-              onClick={() => onChangeDashboardTab('killswitch')}
+              onClick={() => onChangeDashboardTab('liquidity_grab')}
               className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer ${
-                activeDashboardTab === 'killswitch' ? 'bg-rose-600 text-white shadow-md ring-2 ring-rose-400 animate-pulse' : 'bg-rose-50 text-rose-900 border border-rose-200 hover:bg-rose-100'
+                activeDashboardTab === 'liquidity_grab'
+                  ? 'bg-purple-700 text-white shadow-md ring-2 ring-purple-300'
+                  : 'bg-purple-50 text-purple-900 border border-purple-300 hover:bg-purple-100'
               }`}
             >
-              <span>⚡ Killswitch</span>
+              <Waves className="w-3.5 h-3.5" />
+              <span>Liquidity grab</span>
             </button>
 
             <button

@@ -33,14 +33,13 @@ import { EmaDynamicEngineDashboard } from './components/EmaDynamicEngineDashboar
 import { FollowedStocksDashboard } from './components/FollowedStocksDashboard';
 import { SuperTrendColorChangeModule } from './components/SuperTrendColorChangeModule';
 import { HeikinAshiScannerModule } from './components/HeikinAshiScannerModule';
-import { PdhPdlRejectionModule } from './components/PdhPdlRejectionModule';
-import { KillswitchModule } from './components/KillswitchModule';
 import { AiChatBacktester } from './components/AiChatBacktester';
 import { FiiDiiPredictorHub } from './components/FiiDiiPredictorHub';
 import { BullishStocksScannerModule } from './components/BullishStocksScannerModule';
 import { ModulePasswordGate } from './components/ModulePasswordGate';
 import { ElevenFifteenBuySellScanner } from './components/ElevenFifteenBuySellScanner';
 import { RsiFiftyCrossoverScanner } from './components/RsiFiftyCrossoverScanner';
+import { LiquidityGrabScanner } from './components/LiquidityGrabScanner';
 import { getDhanSecurityId, isIndexSymbol } from './data/dhanSecurityMap';
 import { INITIAL_STOCKS, StockItem } from './data/stocks';
 import { StockCalculated, DhanApiCredentials, TrendFilterType, FadedStockRecord, StockTradeJourney, IdealOptionTrade } from './types';
@@ -248,7 +247,7 @@ export default function App() {
 
 
   // Active Dashboard View Tab
-  const [activeDashboardTab, setActiveDashboardTab] = useState<'cpr_scanner' | 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'bb_mean_reversal' | 'super_trend_color_change' | 'heikin_ashi' | 'pdh_pdl' | 'killswitch' | 'ai_backtester' | 'fii_dii_prediction' | 'bullish_stocks' | 'eleven_fifteen' | 'rsi_50_crossover'>('gann');
+  const [activeDashboardTab, setActiveDashboardTab] = useState<'cpr_scanner' | 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'bb_mean_reversal' | 'super_trend_color_change' | 'heikin_ashi' | 'ai_backtester' | 'fii_dii_prediction' | 'bullish_stocks' | 'eleven_fifteen' | 'rsi_50_crossover' | 'liquidity_grab'>('gann');
 
   const [isAiBacktesterUnlocked, setIsAiBacktesterUnlocked] = useState<boolean>(() => {
     return sessionStorage.getItem('ai_backtester_module_unlocked') === 'true';
@@ -2092,20 +2091,15 @@ export default function App() {
             onOpenSettings={() => setIsSettingsOpen(true)}
             isLoading={isBulkLoading}
           />
-        ) : activeDashboardTab === 'pdh_pdl' ? (
-          /* Dedicated Bearish PDH Rejection & PDL Bounce Confirmation Filter Module */
-          <PdhPdlRejectionModule
-            stocks={stocks}
-            onSelectStockDetail={(s) => setSelectedDetailStock(s)}
-            onFetchAll={handleFetchAllDhan}
-            isBulkLoading={isBulkLoading}
-          />
-        ) : activeDashboardTab === 'killswitch' ? (
-          /* Password-Protected Dhan Killswitch Module */
-          <KillswitchModule
+        ) : activeDashboardTab === 'liquidity_grab' ? (
+          /* 15-Minute Institutional Liquidity Grab Reversal Scanner */
+          <LiquidityGrabScanner
             stocks={stocks}
             credentials={credentials}
+            onSelectStockDetail={(s) => setSelectedDetailStock(s)}
+            onOpenPositionSizer={(s) => handleOpenPositionSizer(s)}
             onOpenSettings={() => setIsSettingsOpen(true)}
+            onDateChange={handleDateChange}
           />
         ) : activeDashboardTab === 'ai_backtester' ? (
           /* ChatGPT-Style Dhan HQ CSV Backtester Module */
