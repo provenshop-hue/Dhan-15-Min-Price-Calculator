@@ -3409,6 +3409,256 @@ Return ONLY a JSON array of objects with this schema:
     }
   });
 
+  // API Route: Multi-day raw 15-minute intraday candles for RSI(50)/EMA(50) crossover scanning
+  apiRouter.post('/dhan/intraday-15m-history', async (req, res) => {
+    try {
+      let {
+        clientId,
+        accessToken,
+        symbol,
+        securityId,
+        exchangeSegment: reqSegment,
+        date,
+        lookbackDays = 30
+      } = req.body || {};
+
+      const globalSettings = loadGlobalSettings();
+      if (!clientId && globalSettings.dhanCredentials?.clientId) {
+        clientId = globalSettings.dhanCredentials.clientId;
+      }
+      if (!accessToken && globalSettings.dhanCredentials?.accessToken) {
+        accessToken = globalSettings.dhanCredentials.accessToken;
+      }
+      if (!clientId && process.env.DHAN_CLIENT_ID) {
+        clientId = process.env.DHAN_CLIENT_ID;
+      }
+      if (!accessToken && process.env.DHAN_ACCESS_TOKEN) {
+        accessToken = process.env.DHAN_ACCESS_TOKEN;
+      }
+
+      if (!clientId || !accessToken) {
+        return res.status(400).json({
+          success: false,
+          error: 'Missing Dhan credentials. Please configure Client ID and Access Token in Settings.'
+        });
+      }
+
+      if (!securityId && !symbol) {
+        return res.status(400).json({
+          success: false,
+          error: 'Missing stock symbol or securityId.'
+        });
+      }
+
+      let secId = securityId;
+      if ((!secId || secId === 'undefined' || secId === 'null') && symbol) {
+        secId = getDhanSecurityId(symbol);
+      }
+      if (!secId) {
+        return res.status(400).json({
+          success: false,
+          error: `Could not resolve Dhan Security ID for symbol "${symbol}".`
+        });
+      }
+
+      const isIndex = isIndexSymbol(symbol || '');
+      const exchangeSegment = isIndex ? 'IDX_I' : (reqSegment || 'NSE_EQ');
+      const instrument = isIndex ? 'INDEX' : (exchangeSegment === 'NSE_FNO' ? 'FUTSTK' : 'EQUITY');
+
+      const todayIst = (() => {
+        try {
+          return new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Kolkata',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit'
+          }).format(new Date());
+        } catch {
+          return new Date(Date.now() + 19800 * 1000).toISOString().split('T')[0];
+        }
+      })();
+
+      const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) ? String(date) : todayIst;
+      const clampedDays = Math.max(15, Math.min(75, Math.round(Number(lookbackDays) || 30)));
+
+      const addDays = (ymd: string, delta: number) => {
+        const dt = new Date(`${ymd}T00:00:00Z`);
+        dt.setUTCDate(dt.getUTCDate() + delta);
+        return dt.toISOString().split('T')[0];
+      };
+
+      const startDate = addDays(targetDate, -clampedDays);
+      const ranges: Array<{ fromDate: string; toDate: string }> = [];
+      let cursor = startDate;
+      while (cursor <= targetDate) {
+        const candidateEnd = addDays(cursor, 35);
+        const chunkEnd = candidateEnd > targetDate ? targetDate : candidateEnd;
+        ranges.push({ fromDate: cursor, toDate: chunkEnd });
+        if (chunkEnd >= targetDate) break;
+        cursor = addDays(chunkEnd, 1);
+      }
+
+      const headers = {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        'client-id': clientId,
+        'access-token': accessToken
+      };
+
+      const formatTime12h = (h: number, m: number) => {
+        const ampm = h >= 12 ? 'PM' : 'AM';
+        const displayH = h % 12 === 0 ? 12 : h % 12;
+        return `${String(displayH).padStart(2, '0')}:${String(m).padStart(2, '0')} ${ampm}`;
+      };
+
+      type Raw15mBar = {
+        timestamp: number;
+        dateStr: string;
+        hours: number;
+        minutes: number;
+        startTimeStr: string;
+        endTimeStr: string;
+        open: number;
+        high: number;
+        low: number;
+        close: number;
+        volume: number;
+      };
+
+      const barMap = new Map<string, Raw15mBar>();
+      let lastErrMsg = '';
+      let lastStatus = 0;
+
+      for (const range of ranges) {
+        const resp = await fetch('https://api.dhan.co/v2/charts/intraday', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            securityId: String(secId),
+            exchangeSegment,
+            instrument,
+            instrumentType: instrument,
+            fromDate: range.fromDate,
+            toDate: range.toDate,
+            interval: '15'
+          }),
+          signal: AbortSignal.timeout(12000)
+        });
+
+        const rawData = await resp.json().catch(() => null);
+        const dhanErrMsg = String(
+          rawData?.errorMessage || rawData?.remarks || rawData?.message || rawData?.error || ''
+        );
+        const isAuthFail =
+          resp.status === 401 ||
+          resp.status === 403 ||
+          rawData?.errorCode === 'DH-901' ||
+          rawData?.errorType === 'Invalid_Authentication' ||
+          /token|client|invalid_auth|unauthoriz|expired/i.test(dhanErrMsg);
+
+        if (isAuthFail) {
+          return res.status(401).json({
+            success: false,
+            authError: true,
+            errorCode: rawData?.errorCode || 'DH-901',
+            error: dhanErrMsg || 'Invalid or expired Dhan Client ID / Access Token.'
+          });
+        }
+
+        if (resp.status === 429) {
+          return res.status(429).json({
+            success: false,
+            error: dhanErrMsg || 'Dhan API rate limit (429). Please retry in a few seconds.'
+          });
+        }
+
+        if (!resp.ok) {
+          lastStatus = resp.status;
+          lastErrMsg = dhanErrMsg;
+          continue;
+        }
+
+        const opens: any[] = Array.isArray(rawData?.open) ? rawData.open : [];
+        const timestamps = rawData?.start_time || rawData?.timestamp || rawData?.t || rawData?.time || [];
+
+        for (let i = 0; i < opens.length; i++) {
+          const o = Number(opens[i]) || 0;
+          const h = Number(rawData?.high?.[i]) || 0;
+          const l = Number(rawData?.low?.[i]) || 0;
+          const c = Number(rawData?.close?.[i]) || 0;
+          const v = Number(rawData?.volume?.[i] ?? rawData?.v?.[i] ?? rawData?.vol?.[i]) || 0;
+          if (o <= 0 || h <= 0 || l <= 0 || c <= 0) continue;
+
+          const parsed = getISTDateTime(timestamps?.[i]);
+          if (!parsed || !parsed.dateStr) continue;
+
+          const minsOfDay = parsed.hours * 60 + parsed.minutes;
+          if (minsOfDay < 9 * 60 + 15 || minsOfDay > 15 * 60 + 29) continue;
+
+          const endMins = minsOfDay + 15;
+          const endH = Math.floor(endMins / 60);
+          const endM = endMins % 60;
+          const sortNum = Number(timestamps?.[i]);
+          const key = `${parsed.dateStr}_${String(parsed.hours).padStart(2, '0')}:${String(parsed.minutes).padStart(2, '0')}`;
+
+          barMap.set(key, {
+            timestamp: Number.isFinite(sortNum) && sortNum > 0 ? sortNum : i,
+            dateStr: parsed.dateStr,
+            hours: parsed.hours,
+            minutes: parsed.minutes,
+            startTimeStr: formatTime12h(parsed.hours, parsed.minutes),
+            endTimeStr: formatTime12h(endH, endM),
+            open: Math.round(o * 100) / 100,
+            high: Math.round(Math.max(h, o, c) * 100) / 100,
+            low: Math.round(Math.min(l, o, c) * 100) / 100,
+            close: Math.round(c * 100) / 100,
+            volume: Math.max(0, Math.round(v))
+          });
+        }
+
+        if (ranges.length > 1) {
+          await new Promise((r) => setTimeout(r, 60));
+        }
+      }
+
+      const bars = Array.from(barMap.values()).sort((a, b) => {
+        if (a.dateStr !== b.dateStr) return a.dateStr.localeCompare(b.dateStr);
+        const aMins = a.hours * 60 + a.minutes;
+        const bMins = b.hours * 60 + b.minutes;
+        if (aMins !== bMins) return aMins - bMins;
+        return a.timestamp - b.timestamp;
+      });
+
+      if (bars.length === 0) {
+        return res.status(lastStatus >= 400 ? lastStatus : 404).json({
+          success: false,
+          error: lastErrMsg || `No 15m candle history returned from Dhan API for ${symbol || secId}.`
+        });
+      }
+
+      const availableDates = Array.from(new Set(bars.map((b) => b.dateStr))).sort();
+      const targetDayBarsCount = bars.filter((b) => b.dateStr === targetDate).length;
+
+      return res.json({
+        success: true,
+        symbol: symbol || String(secId),
+        securityId: String(secId),
+        exchangeSegment,
+        date: targetDate,
+        lookbackDays: clampedDays,
+        totalBars: bars.length,
+        targetDayBarsCount,
+        latestAvailableDate: availableDates[availableDates.length - 1] || null,
+        bars
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: err?.message || 'Failed to fetch multi-day 15m candles from Dhan Data API.'
+      });
+    }
+  });
+
   // Mount API router on both /api and / (for serverless compatibility)
   app.use('/api', apiRouter);
   app.use('/', apiRouter);

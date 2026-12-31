@@ -1,5 +1,5 @@
 import React from 'react';
-import { Key, Calculator, Download, Upload, RefreshCw, ShieldCheck, Calendar, Lock, Clock, PauseCircle, Zap, Moon, Target, Compass, Flame, Star, Sparkles, TrendingUp } from 'lucide-react';
+import { Key, Calculator, Download, Upload, RefreshCw, ShieldCheck, Calendar, Lock, Clock, PauseCircle, Zap, Moon, Target, Compass, Flame, Star, Sparkles, TrendingUp, Activity } from 'lucide-react';
 import { DhanApiCredentials } from '../types';
 import { getCurrentIstClock } from '../utils/superOrbBreak';
 
@@ -18,8 +18,8 @@ interface HeaderProps {
   onFetchAll: () => void;
   onDateChange: (newDate: string) => void;
   onLock?: () => void;
-  activeDashboardTab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'heikin_ashi' | 'pdh_pdl' | 'killswitch' | 'ai_backtester' | 'fii_dii_prediction' | 'bullish_stocks' | 'eleven_fifteen';
-  onChangeDashboardTab: (tab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'heikin_ashi' | 'pdh_pdl' | 'killswitch' | 'ai_backtester' | 'fii_dii_prediction' | 'bullish_stocks' | 'eleven_fifteen') => void;
+  activeDashboardTab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'heikin_ashi' | 'pdh_pdl' | 'killswitch' | 'ai_backtester' | 'fii_dii_prediction' | 'bullish_stocks' | 'eleven_fifteen' | 'rsi_50_crossover';
+  onChangeDashboardTab: (tab: 'gann' | 'gann_dashboard' | 'rsi_pullback' | 'btst' | 'parabolic_rally' | 'sector_strength' | 'open_high_low' | 'hundred_bearish' | 'timing_quality' | 'orb_breakout' | 'nifty_parabolic' | 'ema_dynamic_engine' | 'followed_stocks' | 'cpr_scanner' | 'super_trend_color_change' | 'heikin_ashi' | 'pdh_pdl' | 'killswitch' | 'ai_backtester' | 'fii_dii_prediction' | 'bullish_stocks' | 'eleven_fifteen' | 'rsi_50_crossover') => void;
   // Auto-Fetch Props
   isAutoFetchEnabled?: boolean;
   onToggleAutoFetch?: () => void;
@@ -489,6 +489,18 @@ export const Header: React.FC<HeaderProps> = ({
               }`}
             >
               <span>⏰ 11:15 Buy/Sell</span>
+            </button>
+
+            <button
+              onClick={() => onChangeDashboardTab('rsi_50_crossover')}
+              className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer ${
+                activeDashboardTab === 'rsi_50_crossover'
+                  ? 'bg-cyan-700 text-white shadow-md ring-2 ring-cyan-300'
+                  : 'bg-cyan-50 text-cyan-900 border border-cyan-300 hover:bg-cyan-100'
+              }`}
+            >
+              <Activity className="w-3.5 h-3.5" />
+              <span>RSI 50 crossover</span>
             </button>
           </div>
 

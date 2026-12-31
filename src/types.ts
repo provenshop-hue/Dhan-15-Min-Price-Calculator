@@ -1498,7 +1498,8 @@ export type DashboardTab =
   | 'ai_backtester'
   | 'fii_dii_prediction'
   | 'bullish_stocks'
-  | 'eleven_fifteen';
+  | 'eleven_fifteen'
+  | 'rsi_50_crossover';
 
 
 
