@@ -19,7 +19,11 @@ import {
   Square,
   Calendar,
   SlidersHorizontal,
-  Volume2
+  Volume2,
+  ShieldCheck,
+  HelpCircle,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 
 interface LiquidityGrabScannerProps {
@@ -55,10 +59,13 @@ export function LiquidityGrabScanner({
 }: LiquidityGrabScannerProps) {
   const [swingLookback, setSwingLookback] = useState<number>(12);
   const [minWickPct, setMinWickPct] = useState<number>(40);
+  const [minConviction, setMinConviction] = useState<number>(70);
+  const [onlyNoReversal, setOnlyNoReversal] = useState<boolean>(true);
+  const [showGuide, setShowGuide] = useState<boolean>(true);
   const [levelFilter, setLevelFilter] = useState<LevelFilter>('ALL');
   const [directionFilter, setDirectionFilter] = useState<DirectionFilter>('ALL');
   const [eventMode, setEventMode] = useState<EventMode>('LATEST_PER_STOCK');
-  const [sortMode, setSortMode] = useState<SortMode>('LATEST_TIME');
+  const [sortMode, setSortMode] = useState<SortMode>('HIGHEST_CONVICTION');
   const [selectedTimeChip, setSelectedTimeChip] = useState<string>('ALL');
   const [scanLimit, setScanLimit] = useState<number>(0); // 0 = All F&O
   const [searchTerm, setSearchTerm] = useState<string>('');
@@ -242,12 +249,14 @@ export function LiquidityGrabScanner({
     setProgressText('');
   }, [activeDate, credentials.accessToken, credentials.clientId, scanLimit, stocks]);
 
-  // Live re-detection when swing lookback, wick %, or level filter changes
-  const { allEvents, stocksEvaluated, stocksWithDayBars } = useMemo(() => {
+  // Live re-detection when swing lookback, wick %, level filter, conviction, or no-reversal filter changes
+  const { allEvents, stocksEvaluated, stocksWithDayBars, filteredOutInvalidated, filteredOutLowConviction } = useMemo(() => {
     const nowIst = getIstNowInfo();
     const collected: EnrichedLiquidityEvent[] = [];
     let evaluated = 0;
     let withBars = 0;
+    let invalidatedCount = 0;
+    let lowConvCount = 0;
 
     for (const [symbol, entry] of Object.entries(historyMap) as Array<[string, CachedHistoryEntry]>) {
       const stock = stockBySymbol.get(symbol);
@@ -273,6 +282,14 @@ export function LiquidityGrabScanner({
         if (levelFilter === 'SWING_ONLY' && evt.levelType !== 'SWING_HIGH' && evt.levelType !== 'SWING_LOW') {
           continue;
         }
+        if (onlyNoReversal && !evt.isStillValid) {
+          invalidatedCount += 1;
+          continue;
+        }
+        if (evt.convictionScore < minConviction) {
+          lowConvCount += 1;
+          continue;
+        }
         collected.push({ ...evt, stock });
       }
     }
@@ -280,9 +297,11 @@ export function LiquidityGrabScanner({
     return {
       allEvents: collected,
       stocksEvaluated: evaluated,
-      stocksWithDayBars: withBars
+      stocksWithDayBars: withBars,
+      filteredOutInvalidated: invalidatedCount,
+      filteredOutLowConviction: lowConvCount
     };
-  }, [historyMap, stockBySymbol, activeDate, swingLookback, minWickPct, levelFilter]);
+  }, [historyMap, stockBySymbol, activeDate, swingLookback, minWickPct, levelFilter, onlyNoReversal, minConviction]);
 
   const scopedEvents = useMemo(() => {
     if (eventMode === 'ALL_TODAY') return allEvents;
@@ -416,7 +435,7 @@ export function LiquidityGrabScanner({
         </div>
 
         {/* Adjustable Detection Rules */}
-        <div className="relative mt-5 pt-4 border-t border-slate-800/80 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 items-end">
+        <div className="relative mt-5 pt-4 border-t border-slate-800/80 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 items-end">
           <div>
             <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1 flex items-center gap-1">
               <SlidersHorizontal className="w-3 h-3 text-purple-400" />
@@ -436,7 +455,7 @@ export function LiquidityGrabScanner({
 
           <div>
             <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">
-              Min Rejection Wick %
+              Min Wick %
             </label>
             <select
               value={minWickPct}
@@ -444,9 +463,25 @@ export function LiquidityGrabScanner({
               className="w-full bg-slate-950 border border-slate-700 text-white font-mono font-bold text-sm rounded-xl px-3 py-2 focus:outline-none focus:border-purple-400 cursor-pointer"
             >
               <option value={35}>35% (Standard)</option>
-              <option value={40}>40% (Strong — Default)</option>
+              <option value={40}>40% (Strong)</option>
               <option value={50}>50% (Sharp Wick)</option>
               <option value={60}>60% (Extreme Pin)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">
+              Min Conviction
+            </label>
+            <select
+              value={minConviction}
+              onChange={(e) => setMinConviction(Number(e.target.value))}
+              className="w-full bg-slate-950 border border-slate-700 text-white font-mono font-bold text-sm rounded-xl px-3 py-2 focus:outline-none focus:border-emerald-400 cursor-pointer"
+            >
+              <option value={0}>All Scores (0+)</option>
+              <option value={60}>Good (60+)</option>
+              <option value={70}>High Only (70+)</option>
+              <option value={80}>Elite Only (80+)</option>
             </select>
           </div>
 
@@ -461,21 +496,7 @@ export function LiquidityGrabScanner({
             >
               <option value="ALL">PDH/PDL + Swing</option>
               <option value="PDH_PDL_ONLY">PDH / PDL Only</option>
-              <option value="SWING_ONLY">Swing High/Low Only</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">
-              Display Mode
-            </label>
-            <select
-              value={eventMode}
-              onChange={(e) => setEventMode(e.target.value as EventMode)}
-              className="w-full bg-slate-950 border border-slate-700 text-white font-bold text-sm rounded-xl px-3 py-2 focus:outline-none focus:border-purple-400 cursor-pointer"
-            >
-              <option value="LATEST_PER_STOCK">Latest Grab / Stock</option>
-              <option value="ALL_TODAY">All Grabs Today</option>
+              <option value="SWING_ONLY">Swing Only</option>
             </select>
           </div>
 
@@ -493,7 +514,67 @@ export function LiquidityGrabScanner({
               <option value={120}>Top 120 Stocks</option>
             </select>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setOnlyNoReversal((v) => !v)}
+            className={`w-full px-3 py-2.5 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+              onlyNoReversal
+                ? 'bg-emerald-600/30 text-emerald-200 border-emerald-400/60'
+                : 'bg-slate-950 text-slate-300 border-slate-700 hover:border-slate-500'
+            }`}
+          >
+            <ShieldCheck className={`w-3.5 h-3.5 ${onlyNoReversal ? 'text-emerald-300' : 'text-slate-400'}`} />
+            <span>{onlyNoReversal ? 'No Reversal: ON' : 'No Reversal: OFF'}</span>
+          </button>
         </div>
+      </div>
+
+      {/* Collapsible How to Read Liquidity Grab Guide */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowGuide((v) => !v)}
+          className="w-full px-5 py-3 flex items-center justify-between text-left hover:bg-slate-800/50 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center gap-2 text-sm font-bold text-white">
+            <HelpCircle className="w-4 h-4 text-purple-400" />
+            <span>How to Read Liquidity Grab Signals (High Conviction Rules)</span>
+          </div>
+          {showGuide ? (
+            <ChevronUp className="w-4 h-4 text-slate-400" />
+          ) : (
+            <ChevronDown className="w-4 h-4 text-slate-400" />
+          )}
+        </button>
+        {showGuide && (
+          <div className="px-5 pb-4 pt-1 border-t border-slate-800/80 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-slate-300">
+            <div className="bg-emerald-950/30 border border-emerald-800/50 rounded-xl p-3.5 space-y-1.5">
+              <div className="font-black text-emerald-300 flex items-center gap-1.5">
+                <TrendingUp className="w-4 h-4" />
+                Bullish Reversal (Sell-Side Sweep)
+              </div>
+              <p>
+                Price dips <strong className="text-white">below</strong> a key low (PDL or prior swing low) to trigger retail stop-losses, then buyers aggressively push it back up to <strong className="text-emerald-300">close above</strong> that level with a long lower wick.
+              </p>
+              <p className="text-emerald-200 font-semibold">
+                Strict Validity Rule: After this candle forms, NO later 15m candle may break below the liquidity grab candle&apos;s <span className="underline">Low</span>. That low is your invalidation / stop-loss level.
+              </p>
+            </div>
+            <div className="bg-rose-950/30 border border-rose-800/50 rounded-xl p-3.5 space-y-1.5">
+              <div className="font-black text-rose-300 flex items-center gap-1.5">
+                <TrendingDown className="w-4 h-4" />
+                Bearish Reversal (Buy-Side Sweep)
+              </div>
+              <p>
+                Price spikes <strong className="text-white">above</strong> a key high (PDH or prior swing high) to trap breakout buyers, then sellers aggressively push it back down to <strong className="text-rose-300">close below</strong> that level with a long upper wick.
+              </p>
+              <p className="text-rose-200 font-semibold">
+                Strict Validity Rule: After this candle forms, NO later 15m candle may cross above the liquidity grab candle&apos;s <span className="underline">Open</span>. That open is your invalidation / stop-loss level.
+              </p>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Inline Error Banner */}
@@ -571,8 +652,18 @@ export function LiquidityGrabScanner({
                 With {activeDate} bars: <strong className="text-purple-300 font-mono">{stocksWithDayBars}</strong>
               </span>
               <span>
-                Liquidity Grabs: <strong className="text-yellow-300 font-mono">{scopedEvents.length}</strong>
+                High Conviction Intact: <strong className="text-yellow-300 font-mono">{scopedEvents.length}</strong>
               </span>
+              {onlyNoReversal && filteredOutInvalidated > 0 && (
+                <span className="text-rose-300">
+                  Removed (Reversed): <strong className="font-mono">{filteredOutInvalidated}</strong>
+                </span>
+              )}
+              {minConviction > 0 && filteredOutLowConviction > 0 && (
+                <span className="text-slate-400">
+                  Removed (Low Score): <strong className="font-mono">{filteredOutLowConviction}</strong>
+                </span>
+              )}
               {failedCount > 0 && (
                 <span>
                   Errors: <strong className="text-rose-400 font-mono">{failedCount}</strong>
@@ -667,12 +758,21 @@ export function LiquidityGrabScanner({
 
         <div className="flex flex-col sm:flex-row gap-2">
           <select
+            value={eventMode}
+            onChange={(e) => setEventMode(e.target.value as EventMode)}
+            className="bg-slate-950 border border-slate-800 text-xs text-slate-200 font-bold rounded-xl px-3 py-2.5 focus:outline-none focus:border-purple-500 cursor-pointer"
+          >
+            <option value="LATEST_PER_STOCK">Latest Grab / Stock</option>
+            <option value="ALL_TODAY">All Grabs Today</option>
+          </select>
+
+          <select
             value={sortMode}
             onChange={(e) => setSortMode(e.target.value as SortMode)}
             className="bg-slate-950 border border-slate-800 text-xs text-slate-200 font-bold rounded-xl px-3 py-2.5 focus:outline-none focus:border-purple-500 cursor-pointer"
           >
-            <option value="LATEST_TIME">Sort: Latest Timing</option>
             <option value="HIGHEST_CONVICTION">Sort: Conviction</option>
+            <option value="LATEST_TIME">Sort: Latest Timing</option>
             <option value="SYMBOL">Sort: Symbol (A–Z)</option>
           </select>
 
@@ -752,6 +852,29 @@ export function LiquidityGrabScanner({
                       Depth: {evt.sweepDepthPct.toFixed(2)}%
                     </div>
                   </div>
+                </div>
+
+                {/* Strict Post-Grab Validity / Invalidation Level */}
+                <div
+                  className={`flex items-center justify-between text-[11px] px-3 py-2 rounded-xl border font-semibold ${
+                    evt.isStillValid
+                      ? isBull
+                        ? 'bg-emerald-950/40 border-emerald-700/60 text-emerald-200'
+                        : 'bg-rose-950/40 border-rose-700/60 text-rose-200'
+                      : 'bg-amber-950/40 border-amber-700/60 text-amber-200'
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                    {evt.isStillValid
+                      ? `${evt.invalidationLabel}: ₹${evt.invalidationLevel.toFixed(2)}`
+                      : evt.invalidatedReason || 'Level broken'}
+                  </span>
+                  {evt.isStillValid && (
+                    <span className="font-mono text-[10px] opacity-90 shrink-0">
+                      {evt.barsSinceGrab === 0 ? 'FRESH' : `${evt.barsSinceGrab}b held`}
+                    </span>
+                  )}
                 </div>
 
                 {/* Candle OHLC + Volume & Score */}

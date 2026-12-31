@@ -29,6 +29,13 @@ export interface LiquidityGrabEvent {
   candleVolume: number;
   isGreenCandle: boolean;
   barsSinceGrab: number;
+  /** Exact price level that must NOT be broken after the grab candle (Bullish: grab low, Bearish: grab open) */
+  invalidationLevel: number;
+  invalidationLabel: string;
+  /** True if NO subsequent closed 15m candle broke the invalidation level */
+  isStillValid: boolean;
+  invalidatedAtTimeStr: string | null;
+  invalidatedReason: string | null;
   latestCandleTimeStr: string;
   latestClose: number;
   reason: string;
@@ -243,7 +250,18 @@ export function detectLiquidityGrabCandles(params: {
     const barsSinceGrab = lastTargetIdx >= i ? lastTargetIdx - i : 0;
     const latestBar = lastTargetIdx >= 0 ? evalBars[lastTargetIdx] : bar;
 
+    const subsequentBars = evalBars.slice(i + 1).filter((b) => b.dateStr === targetDate);
+
     if (pickBull && bullCandidate) {
+      const invalidationLevel = round2(bar.low);
+      let invalidatedBar: Intraday15mBar | null = null;
+      for (const nextBar of subsequentBars) {
+        if (nextBar.low < bar.low) {
+          invalidatedBar = nextBar;
+          break;
+        }
+      }
+
       const levelName = bullCandidate.levelType === 'PDL' ? 'Previous Day Low (PDL)' : `${lookback}-Bar Swing Low`;
       events.push({
         symbol,
@@ -268,11 +286,27 @@ export function detectLiquidityGrabCandles(params: {
         candleVolume: bar.volume,
         isGreenCandle,
         barsSinceGrab,
+        invalidationLevel,
+        invalidationLabel: 'Must Hold Above Low',
+        isStillValid: invalidatedBar === null,
+        invalidatedAtTimeStr: invalidatedBar ? invalidatedBar.endTimeStr : null,
+        invalidatedReason: invalidatedBar
+          ? `Low ₹${invalidationLevel.toFixed(2)} broken at ${invalidatedBar.endTimeStr} (L: ₹${invalidatedBar.low.toFixed(2)})`
+          : null,
         latestCandleTimeStr: latestBar.endTimeStr,
         latestClose: round2(latestBar.close),
         reason: `Sell-side liquidity sweep below ${levelName} (₹${bullCandidate.level.toFixed(2)}) down to ₹${bar.low.toFixed(2)}, rejected with ${lowerWickPct.toFixed(0)}% lower wick and closed back above at ₹${bar.close.toFixed(2)}.`
       });
     } else if (bearCandidate) {
+      const invalidationLevel = round2(bar.open);
+      let invalidatedBar: Intraday15mBar | null = null;
+      for (const nextBar of subsequentBars) {
+        if (nextBar.high > bar.open) {
+          invalidatedBar = nextBar;
+          break;
+        }
+      }
+
       const levelName = bearCandidate.levelType === 'PDH' ? 'Previous Day High (PDH)' : `${lookback}-Bar Swing High`;
       events.push({
         symbol,
@@ -297,6 +331,13 @@ export function detectLiquidityGrabCandles(params: {
         candleVolume: bar.volume,
         isGreenCandle,
         barsSinceGrab,
+        invalidationLevel,
+        invalidationLabel: 'Must Stay Below Open',
+        isStillValid: invalidatedBar === null,
+        invalidatedAtTimeStr: invalidatedBar ? invalidatedBar.endTimeStr : null,
+        invalidatedReason: invalidatedBar
+          ? `Open ₹${invalidationLevel.toFixed(2)} crossed at ${invalidatedBar.endTimeStr} (H: ₹${invalidatedBar.high.toFixed(2)})`
+          : null,
         latestCandleTimeStr: latestBar.endTimeStr,
         latestClose: round2(latestBar.close),
         reason: `Buy-side liquidity sweep above ${levelName} (₹${bearCandidate.level.toFixed(2)}) up to ₹${bar.high.toFixed(2)}, rejected with ${upperWickPct.toFixed(0)}% upper wick and closed back below at ₹${bar.close.toFixed(2)}.`
