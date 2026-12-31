@@ -795,6 +795,30 @@ export function LiquidityGrabScanner({
           {filteredEvents.map((evt) => {
             const stk = evt.stock;
             const isBull = evt.reversalType === 'BULLISH_REVERSAL';
+            const optionCode = isBull ? 'CE' : 'PE';
+            const optionLabel = isBull ? 'BUY CE (Call)' : 'BUY PE (Put)';
+
+            const entryTrigger = isBull ? evt.candleHigh : evt.candleLow;
+            const stopLoss = evt.invalidationLevel; // Bullish: grab low, Bearish: grab open
+            const rawRisk = isBull ? entryTrigger - stopLoss : stopLoss - entryTrigger;
+            const safeRisk = rawRisk > 0 ? rawRisk : Math.max(evt.candleClose * 0.004, 0.05);
+            const target1 = Math.round((isBull ? entryTrigger + safeRisk * 1.5 : entryTrigger - safeRisk * 1.5) * 100) / 100;
+            const target2 = Math.round((isBull ? entryTrigger + safeRisk * 2.0 : entryTrigger - safeRisk * 2.0) * 100) / 100;
+
+            const isTriggered = isBull ? evt.latestClose > entryTrigger : evt.latestClose < entryTrigger;
+            const isExtended = isBull ? evt.latestClose >= target1 : evt.latestClose <= target1;
+            const entryStateLabel = !evt.isStillValid
+              ? 'INVALIDATED'
+              : isExtended
+              ? 'MOVED PAST T1 — DO NOT CHASE'
+              : isTriggered
+              ? 'TRIGGERED • ACTIVE ZONE'
+              : 'WAIT FOR BREAKOUT CONFIRM';
+
+            const entryTimingAdvice = isBull
+              ? `Enter after ${evt.closeTimeStr} when next 15m candle breaks above ₹${entryTrigger.toFixed(2)}`
+              : `Enter after ${evt.closeTimeStr} when next 15m candle breaks below ₹${entryTrigger.toFixed(2)}`;
+
             return (
               <div
                 key={`${evt.symbol}_${evt.dateStr}_${evt.closeMinutesOfDay}_${evt.reversalType}`}
@@ -818,6 +842,15 @@ export function LiquidityGrabScanner({
                       >
                         {isBull ? 'BULLISH REVERSAL' : 'BEARISH REVERSAL'}
                       </span>
+                      <span
+                        className={`px-2.5 py-0.5 rounded font-black text-[11px] border shadow-sm ${
+                          isBull
+                            ? 'bg-emerald-500 text-slate-950 border-emerald-300'
+                            : 'bg-rose-500 text-white border-rose-300'
+                        }`}
+                      >
+                        BUY {optionCode}
+                      </span>
                       <span className="px-2 py-0.5 rounded bg-slate-950 text-purple-300 border border-purple-500/30 text-[10px] font-bold">
                         {formatLevelLabel(evt.levelType)}
                       </span>
@@ -832,6 +865,59 @@ export function LiquidityGrabScanner({
                     </div>
                     <div className="text-[10px] font-mono text-slate-500 mt-1">
                       {evt.intervalStr}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Recommended Option & Entry Timing Plan */}
+                <div
+                  className={`rounded-xl border p-3 space-y-2.5 ${
+                    isBull
+                      ? 'bg-emerald-950/35 border-emerald-600/50'
+                      : 'bg-rose-950/35 border-rose-600/50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className={`text-xs font-black tracking-wide ${isBull ? 'text-emerald-300' : 'text-rose-300'}`}>
+                      Option Signal: {optionLabel}
+                    </div>
+                    <span
+                      className={`text-[9px] font-mono font-black px-2 py-0.5 rounded border ${
+                        !evt.isStillValid
+                          ? 'bg-slate-900 text-slate-400 border-slate-700'
+                          : isExtended
+                          ? 'bg-amber-950 text-amber-300 border-amber-600/60'
+                          : isTriggered
+                          ? isBull
+                            ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50'
+                            : 'bg-rose-500/20 text-rose-200 border-rose-400/50'
+                          : 'bg-indigo-950 text-indigo-200 border-indigo-500/50'
+                      }`}
+                    >
+                      {entryStateLabel}
+                    </span>
+                  </div>
+
+                  <p className="text-[11px] text-slate-200 leading-snug">
+                    <strong className="text-yellow-300">When to enter:</strong> {entryTimingAdvice}
+                  </p>
+
+                  <div className="grid grid-cols-4 gap-1.5 font-mono text-[10px] text-center">
+                    <div className="bg-slate-950/90 rounded-lg p-1.5 border border-slate-800">
+                      <div className="text-[9px] text-slate-500 font-sans font-bold">ENTRY</div>
+                      <div className="text-white font-bold">₹{entryTrigger.toFixed(1)}</div>
+                    </div>
+                    <div className="bg-slate-950/90 rounded-lg p-1.5 border border-slate-800">
+                      <div className="text-[9px] text-rose-400 font-sans font-bold">SL</div>
+                      <div className="text-rose-300 font-bold">₹{stopLoss.toFixed(1)}</div>
+                    </div>
+                    <div className="bg-slate-950/90 rounded-lg p-1.5 border border-slate-800">
+                      <div className="text-[9px] text-emerald-400 font-sans font-bold">T1 (1.5R)</div>
+                      <div className="text-emerald-300 font-bold">₹{target1.toFixed(1)}</div>
+                    </div>
+                    <div className="bg-slate-950/90 rounded-lg p-1.5 border border-slate-800">
+                      <div className="text-[9px] text-cyan-400 font-sans font-bold">T2 (2R)</div>
+                      <div className="text-cyan-300 font-bold">₹{target2.toFixed(1)}</div>
                     </div>
                   </div>
                 </div>
